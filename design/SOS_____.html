@@ -1,0 +1,228 @@
+<!DOCTYPE html><html lang="zh-Hant"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SOS 緊急救援 — 旅保通</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="4e9f0fb8b38e3fd3===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F766E',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E6F7F5',
+        'on-primary-container': '#003733',
+        'secondary': '#14B8A6',
+        'on-secondary': '#00201C',
+        'secondary-container': '#CCFBF1',
+        'on-secondary-container': '#005048',
+        'page-bg': '#F0FDFA',
+        'surface': '#FFFFFF',
+        'on-surface': '#131B2E',
+        'on-surface-variant': '#56615F',
+        'surface-container-low': '#F3FFFC',
+        'surface-container': '#E8F3F0',
+        'surface-container-high': '#D9E5E2',
+        'outline': '#889391',
+        'outline-variant': '#D9E5E2',
+        'warning': '#F59E0B',
+        'on-warning': '#2A1700',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#653E00',
+        'emergency': '#DC2626',
+        'on-emergency': '#FFFFFF',
+        'emergency-container': '#FFEDEA',
+        'on-emergency-container': '#690005',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '20px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Noto Sans TC"', 'sans-serif'],
+        'headline': ['"Noto Sans TC"', 'sans-serif'],
+        'title': ['"Noto Sans TC"', 'sans-serif'],
+        'body': ['"Noto Sans TC"', 'sans-serif'],
+        'label': ['"Noto Sans TC"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-page-bg text-on-surface font-body antialiased">
+  <div class="min-h-screen max-w-md mx-auto flex flex-col pb-10">
+
+    <!-- Contextual Header -->
+    <header class="px-page-margin pt-6 pb-4 flex items-center gap-gutter-md">
+      <a href="../home/Home.html" aria-label="返回首頁" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface text-on-surface border border-outline-variant shadow-[0_2px_8px_rgba(15,118,110,0.05)] hover:bg-surface-container transition-colors duration-state-change shrink-0">
+        <span class="material-symbols-rounded text-[20px]" aria-hidden="true">arrow_back</span>
+      </a>
+      <h1 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">SOS 緊急救援</h1>
+    </header>
+
+    <!-- Main Content -->
+    <main class="px-page-margin flex flex-col gap-gutter-xl">
+
+      <!-- 最上方超大紅色圓角按鈕 -->
+      <button data-component-id="button-destructive" data-component-type="button" data-component-variant="destructive" type="button" class="w-full py-5 px-gutter-lg rounded-lg bg-emergency text-on-emergency shadow-md flex items-center justify-center gap-gutter-md hover:opacity-95 active:scale-[0.98] transition-transform duration-state-change">
+        <span class="material-symbols-rounded text-[28px]" aria-hidden="true">call</span>
+        <span class="font-headline text-headline-md" data-design-text-token="headline-md">撥打 24 小時海外急難救助</span>
+      </button>
+
+      <!-- 下方白色大卡片：保單與目前位置 -->
+      <section aria-label="保單與位置資訊" class="bg-surface rounded-lg p-gutter-xl border border-outline-variant shadow-[0_2px_12px_rgba(15,118,110,0.06)] flex flex-col gap-gutter-lg">
+        <div class="grid grid-cols-1 gap-gutter-md">
+          <div class="flex flex-col gap-0.5">
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">保單號碼</span>
+            <span class="font-mono text-headline-md text-on-surface tabular-nums" data-design-text-token="headline-md">CT-2026-JP-884920</span>
+          </div>
+          <div class="flex flex-col gap-0.5">
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">保險公司</span>
+            <span class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">國泰產險（享樂遊甲方案）</span>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-outline-variant flex flex-col gap-gutter-md">
+          <div class="flex flex-col gap-1">
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">目前位置</span>
+            <p class="font-title text-title-lg text-on-surface text-pretty" data-design-text-token="title-lg">東京都渋谷区道玄坂 2-24-1</p>
+            <span class="font-mono text-mono-md text-primary tabular-nums" data-design-text-token="mono-md">35.6595° N, 139.6983° E</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <button type="button" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-md bg-primary-container text-on-primary-container font-label text-label-md hover:bg-secondary-container transition-colors">
+              <span class="material-symbols-rounded text-[18px]" aria-hidden="true">content_copy</span>
+              <span data-design-text-token="label-md">複製位置</span>
+            </button>
+            <button type="button" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-md bg-primary text-on-primary font-label text-label-md hover:opacity-95 transition-opacity">
+              <span class="material-symbols-rounded text-[18px]" aria-hidden="true">share_location</span>
+              <span data-design-text-token="label-md">傳送位置給緊急聯絡人</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 緊急聯絡人列表（標示「與同行者共用」） -->
+      <section aria-label="緊急聯絡人" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <h2 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">緊急聯絡人</h2>
+          <span class="px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm" data-design-text-token="label-sm">與同行者共用</span>
+        </div>
+
+        <div class="bg-surface rounded-lg border border-outline-variant shadow-[0_2px_12px_rgba(15,118,110,0.06)] divide-y divide-outline-variant">
+          <div class="p-gutter-lg flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col">
+              <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">林媽媽（台灣緊急聯絡人）</span>
+              <span class="font-mono text-mono-md text-on-surface-variant tabular-nums" data-design-text-token="mono-md">+886 912-345-678</span>
+            </div>
+            <button type="button" aria-label="撥打給林媽媽" class="w-10 h-10 rounded-full bg-primary-container text-primary flex items-center justify-center shrink-0">
+              <span class="material-symbols-rounded text-[20px]" aria-hidden="true">call</span>
+            </button>
+          </div>
+          <div class="p-gutter-lg flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col">
+              <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">阿哲（同行旅伴）</span>
+              <span class="font-mono text-mono-md text-on-surface-variant tabular-nums" data-design-text-token="mono-md">+886 928-765-432</span>
+            </div>
+            <button type="button" aria-label="撥打給阿哲" class="w-10 h-10 rounded-full bg-primary-container text-primary flex items-center justify-center shrink-0">
+              <span class="material-symbols-rounded text-[20px]" aria-hidden="true">call</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 附近醫院、駐外館處兩個入口（標示「可離線使用」） -->
+      <section aria-label="離線救援資源" class="grid grid-cols-2 gap-gutter-md">
+        <a href="#hospitals" class="bg-surface rounded-lg p-gutter-lg border border-outline-variant shadow-[0_2px_12px_rgba(15,118,110,0.06)] flex flex-col gap-gutter-sm hover:border-secondary transition-colors">
+          <div class="flex items-center justify-between">
+            <span class="w-10 h-10 rounded-md bg-primary-container text-primary flex items-center justify-center">
+              <span class="material-symbols-rounded text-[22px]" aria-hidden="true">local_hospital</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">可離線使用</span>
+          </div>
+          <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">附近醫院</span>
+          <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">含中文門診資訊</span>
+        </a>
+
+        <a href="#embassy" class="bg-surface rounded-lg p-gutter-lg border border-outline-variant shadow-[0_2px_12px_rgba(15,118,110,0.06)] flex flex-col gap-gutter-sm hover:border-secondary transition-colors">
+          <div class="flex items-center justify-between">
+            <span class="w-10 h-10 rounded-md bg-primary-container text-primary flex items-center justify-center">
+              <span class="material-symbols-rounded text-[22px]" aria-hidden="true">account_balance</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">可離線使用</span>
+          </div>
+          <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">駐外館處</span>
+          <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">台北駐日經濟文化代表處</span>
+        </a>
+      </section>
+
+      <!-- 最下方多語溝通卡入口 -->
+      <a href="#translate-card" class="bg-surface rounded-lg p-gutter-lg border border-outline-variant shadow-[0_2px_12px_rgba(15,118,110,0.06)] flex items-center justify-between gap-gutter-md hover:border-secondary transition-colors">
+        <div class="flex items-center gap-gutter-md">
+          <span class="w-10 h-10 rounded-md bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0">
+            <span class="material-symbols-rounded text-[22px]" aria-hidden="true">translate</span>
+          </span>
+          <div class="flex flex-col">
+            <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">多語溝通卡</span>
+            <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">日文 / 英文就醫與報案常用句</span>
+          </div>
+        </div>
+        <span class="material-symbols-rounded text-[20px] text-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+      </a>
+
+    </main>
+
+  </div>
+
+
+</body></html>

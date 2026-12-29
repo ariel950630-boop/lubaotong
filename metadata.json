@@ -1,0 +1,6 @@
+{
+  "name": "旅保通 TravelCare",
+  "description": "專為海外旅客設計的智慧旅遊保險比價、保單條款 AI 助理、理賠取證與 SOS 緊急救援同伴應用程式。",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

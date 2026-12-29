@@ -1,0 +1,339 @@
+<!DOCTYPE html><html lang="zh-Hant"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>比價 — 旅保通</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="4e9f0fb8b38e3fd3===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F766E',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E6F7F5',
+        'on-primary-container': '#003733',
+        'secondary': '#14B8A6',
+        'on-secondary': '#00201C',
+        'secondary-container': '#CCFBF1',
+        'on-secondary-container': '#005048',
+        'page-bg': '#F0FDFA',
+        'surface': '#FFFFFF',
+        'on-surface': '#131B2E',
+        'on-surface-variant': '#56615F',
+        'surface-container-low': '#F3FFFC',
+        'surface-container': '#E8F3F0',
+        'surface-container-high': '#D9E5E2',
+        'outline': '#889391',
+        'outline-variant': '#D9E5E2',
+        'warning': '#F59E0B',
+        'on-warning': '#2A1700',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#653E00',
+        'emergency': '#DC2626',
+        'on-emergency': '#FFFFFF',
+        'emergency-container': '#FFEDEA',
+        'on-emergency-container': '#690005',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '20px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Noto Sans TC"', 'sans-serif'],
+        'headline': ['"Noto Sans TC"', 'sans-serif'],
+        'title': ['"Noto Sans TC"', 'sans-serif'],
+        'body': ['"Noto Sans TC"', 'sans-serif'],
+        'label': ['"Noto Sans TC"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-page-bg text-on-surface font-body antialiased">
+  <div class="min-h-screen max-w-md mx-auto flex flex-col pb-40">
+
+    <!-- Top Header -->
+    <header class="px-page-margin pt-6 pb-4 flex items-center justify-between gap-gutter-md">
+      <div class="flex flex-col gap-0.5">
+        <span class="font-label text-label-md text-primary" data-design-text-token="label-md">旅保通比價</span>
+        <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">挑選最適合你的保單</h1>
+      </div>
+      <a href="../sos-emergency/SosEmergency.html" aria-label="SOS 緊急救援" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-emergency text-on-emergency font-label text-label-md shadow-sm hover:opacity-95 shrink-0">
+        <span data-design-text-token="label-md">SOS</span>
+      </a>
+    </header>
+
+    <!-- Main Content -->
+    <main class="px-page-margin flex flex-col gap-gutter-xl">
+
+      <!-- 醒目推薦按鈕 -->
+      <a href="../recommendations/Recommendations.html" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg bg-primary text-on-primary font-label text-label-lg shadow-[0_4px_14px_rgba(15,118,110,0.18)] hover:opacity-95 active:scale-[0.99] transition-transform duration-state-change ease-state-change">
+        <span class="material-symbols-rounded text-[20px]" aria-hidden="true">auto_awesome</span>
+        <span data-design-text-token="label-lg">說出你的需求，幫你推薦</span>
+      </a>
+
+      <!-- 篩選標籤列 -->
+      <div data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal">
+        <div role="tablist" aria-label="險種篩選" class="flex items-center gap-gutter-sm overflow-x-auto pb-1">
+          <button role="tab" type="button" aria-selected="true" class="filter-tab px-4 py-2 rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap transition-colors duration-state-change">
+            <span data-design-text-token="label-md">旅平險</span>
+          </button>
+          <button role="tab" type="button" aria-selected="false" class="filter-tab px-4 py-2 rounded-full bg-surface text-on-surface-variant border border-outline-variant font-label text-label-md whitespace-nowrap hover:bg-surface-container transition-colors duration-state-change">
+            <span data-design-text-token="label-md">海外醫療</span>
+          </button>
+          <button role="tab" type="button" aria-selected="false" class="filter-tab px-4 py-2 rounded-full bg-surface text-on-surface-variant border border-outline-variant font-label text-label-md whitespace-nowrap hover:bg-surface-container transition-colors duration-state-change">
+            <span data-design-text-token="label-md">不便險</span>
+          </button>
+          <button role="tab" type="button" aria-selected="false" class="filter-tab px-4 py-2 rounded-full bg-surface text-on-surface-variant border border-outline-variant font-label text-label-md whitespace-nowrap hover:bg-surface-container transition-colors duration-state-change">
+            <span data-design-text-token="label-md">個人責任</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 保單卡片列表 -->
+      <section aria-label="保單列表" class="flex flex-col gap-gutter-lg">
+
+        <!-- 保單卡 1 (已勾選) -->
+        <article data-component-id="card-policy-1" data-component-type="card" data-component-variant="elevated" class="bg-surface rounded-lg p-gutter-lg border-2 border-primary shadow-[0_2px_12px_rgba(15,118,110,0.08)] flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-0.5">
+              <span class="font-label text-label-md text-primary" data-design-text-token="label-md">國泰產險</span>
+              <h2 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">享樂遊海外旅遊險 · 甲方案</h2>
+            </div>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0">
+              <input type="checkbox" checked class="compare-check w-5 h-5 rounded border-outline text-primary focus:ring-primary">
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">比較</span>
+            </label>
+          </header>
+
+          <div class="flex items-baseline gap-1.5">
+            <span class="font-display text-display-lg text-primary tabular-nums" data-design-text-token="display-lg">$420</span>
+            <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">/ 5 天保費</span>
+          </div>
+
+          <ul class="flex flex-col gap-gutter-sm pt-2 border-t border-outline-variant">
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">班機延誤 4 小時 賠 1,000</span>
+            </li>
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">海外突發疾病醫療 50 萬</span>
+            </li>
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">行李損失實支實付最高 6,000</span>
+            </li>
+          </ul>
+
+          <p class="font-body text-body-sm text-on-surface-variant bg-surface-container-low px-gutter-md py-2 rounded-sm tabular-nums" data-design-text-token="body-sm">
+            使用者回報：平均 12 天理賠完成（23 筆）
+          </p>
+        </article>
+
+        <!-- 保單卡 2 (已勾選) -->
+        <article data-component-id="card-policy-2" data-component-type="card" data-component-variant="elevated" class="bg-surface rounded-lg p-gutter-lg border-2 border-primary shadow-[0_2px_12px_rgba(15,118,110,0.08)] flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-0.5">
+              <span class="font-label text-label-md text-primary" data-design-text-token="label-md">富邦產險</span>
+              <h2 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">快樂旅平險 · 乙方案</h2>
+            </div>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0">
+              <input type="checkbox" checked class="compare-check w-5 h-5 rounded border-outline text-primary focus:ring-primary">
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">比較</span>
+            </label>
+          </header>
+
+          <div class="flex items-baseline gap-1.5">
+            <span class="font-display text-display-lg text-primary tabular-nums" data-design-text-token="display-lg">$485</span>
+            <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">/ 5 天保費</span>
+          </div>
+
+          <ul class="flex flex-col gap-gutter-sm pt-2 border-t border-outline-variant">
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">班機延誤 4 小時 賠 2,000</span>
+            </li>
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">海外突發疾病醫療 100 萬</span>
+            </li>
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">行程更改實支實付最高 8,000</span>
+            </li>
+          </ul>
+
+          <p class="font-body text-body-sm text-on-surface-variant bg-surface-container-low px-gutter-md py-2 rounded-sm tabular-nums" data-design-text-token="body-sm">
+            使用者回報：平均 9 天理賠完成（41 筆）
+          </p>
+        </article>
+
+        <!-- 保單卡 3 (未勾選) -->
+        <article data-component-id="card-policy-3" data-component-type="card" data-component-variant="elevated" class="bg-surface rounded-lg p-gutter-lg border border-outline-variant shadow-[0_2px_12px_rgba(15,118,110,0.06)] flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-0.5">
+              <span class="font-label text-label-md text-primary" data-design-text-token="label-md">新安東京海上</span>
+              <h2 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">安心出國趣 · 甲方案</h2>
+            </div>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0">
+              <input type="checkbox" class="compare-check w-5 h-5 rounded border-outline text-primary focus:ring-primary">
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">比較</span>
+            </label>
+          </header>
+
+          <div class="flex items-baseline gap-1.5">
+            <span class="font-display text-display-lg text-primary tabular-nums" data-design-text-token="display-lg">$360</span>
+            <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">/ 5 天保費</span>
+          </div>
+
+          <ul class="flex flex-col gap-gutter-sm pt-2 border-t border-outline-variant">
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">班機延誤 4 小時 賠 1,000</span>
+            </li>
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">海外急難救助含醫療專機</span>
+            </li>
+            <li class="flex items-center gap-gutter-sm font-body text-body-md text-on-surface">
+              <span class="material-symbols-rounded text-[18px] text-secondary shrink-0" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="body-md">個人責任險 100 萬</span>
+            </li>
+          </ul>
+
+          <p class="font-body text-body-sm text-on-surface-variant bg-surface-container-low px-gutter-md py-2 rounded-sm tabular-nums" data-design-text-token="body-sm">
+            使用者回報：平均 14 天理賠完成（18 筆）
+          </p>
+        </article>
+
+      </section>
+
+      <!-- 頁面最下方免責小字 -->
+      <p class="text-center font-body text-body-sm text-on-surface-variant pb-4" data-design-text-token="body-sm">
+        本平台僅提供比較與資訊整理，推薦僅供參考
+      </p>
+
+    </main>
+
+    <!-- 底部浮動比較列 -->
+    <div class="fixed bottom-16 left-0 right-0 z-20 px-page-margin pb-3 pointer-events-none">
+      <div class="max-w-md mx-auto pointer-events-auto">
+        <a href="../recommendations/Recommendations.html" class="w-full flex items-center justify-between px-gutter-lg py-3 rounded-lg bg-on-surface text-surface shadow-lg hover:opacity-95 transition-opacity duration-state-change">
+          <span id="compare-count-text" class="font-label text-label-lg tabular-nums" data-design-text-token="label-lg">已選 2 張，開始比較</span>
+          <span class="material-symbols-rounded text-[20px]" aria-hidden="true">arrow_forward</span>
+        </a>
+      </div>
+    </div>
+
+    <!-- Bottom Navigation Bar (5 Tabs) -->
+    <nav aria-label="主要導覽" class="fixed bottom-0 left-0 right-0 z-30 bg-surface border-t border-outline-variant shadow-[0_-2px_10px_rgba(15,118,110,0.05)]">
+      <div class="max-w-md mx-auto grid grid-cols-5 h-16">
+        <a href="../home/Home.html" class="flex flex-col items-center justify-center gap-0.5 text-on-surface-variant hover:text-primary transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-[22px]" aria-hidden="true">home</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">首頁</span>
+        </a>
+        <a href="../compare/Compare.html" aria-current="page" class="flex flex-col items-center justify-center gap-0.5 text-primary">
+          <span class="material-symbols-rounded text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">balance</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">比價</span>
+        </a>
+        <a href="../home/Home.html#coverage" class="flex flex-col items-center justify-center gap-0.5 text-on-surface-variant hover:text-primary transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-[22px]" aria-hidden="true">verified_user</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">我的保障</span>
+        </a>
+        <a href="../ai-chat/AiChat.html" class="flex flex-col items-center justify-center gap-0.5 text-on-surface-variant hover:text-primary transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-[22px]" aria-hidden="true">smart_toy</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">AI 問答</span>
+        </a>
+        <a href="../claims/Claims.html" class="flex flex-col items-center justify-center gap-0.5 text-on-surface-variant hover:text-primary transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-[22px]" aria-hidden="true">receipt_long</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">理賠</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    const checkboxes = document.querySelectorAll('.compare-check');
+    const countText = document.getElementById('compare-count-text');
+    checkboxes.forEach(cb => {
+      cb.addEventListener('change', () => {
+        const count = document.querySelectorAll('.compare-check:checked').length;
+        countText.textContent = `已選 ${count} 張，開始比較`;
+        const card = cb.closest('article');
+        if (cb.checked) {
+          card.classList.remove('border', 'border-outline-variant');
+          card.classList.add('border-2', 'border-primary');
+        } else {
+          card.classList.remove('border-2', 'border-primary');
+          card.classList.add('border', 'border-outline-variant');
+        }
+      });
+    });
+
+    const tabs = document.querySelectorAll('.filter-tab');
+    tabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        tabs.forEach(t => {
+          t.setAttribute('aria-selected', 'false');
+          t.className = 'filter-tab px-4 py-2 rounded-full bg-surface text-on-surface-variant border border-outline-variant font-label text-label-md whitespace-nowrap hover:bg-surface-container transition-colors duration-state-change';
+        });
+        tab.setAttribute('aria-selected', 'true');
+        tab.className = 'filter-tab px-4 py-2 rounded-full bg-primary text-on-primary font-label text-label-md whitespace-nowrap transition-colors duration-state-change';
+      });
+    });
+  </script>
+
+
+</body></html>

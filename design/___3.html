@@ -1,0 +1,263 @@
+<!DOCTYPE html><html lang="zh-Hant"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>理賠 — 旅保通</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="4e9f0fb8b38e3fd3===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F766E',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#E6F7F5',
+        'on-primary-container': '#003733',
+        'secondary': '#14B8A6',
+        'on-secondary': '#00201C',
+        'secondary-container': '#CCFBF1',
+        'on-secondary-container': '#005048',
+        'page-bg': '#F0FDFA',
+        'surface': '#FFFFFF',
+        'on-surface': '#131B2E',
+        'on-surface-variant': '#56615F',
+        'surface-container-low': '#F3FFFC',
+        'surface-container': '#E8F3F0',
+        'surface-container-high': '#D9E5E2',
+        'outline': '#889391',
+        'outline-variant': '#D9E5E2',
+        'warning': '#F59E0B',
+        'on-warning': '#2A1700',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#653E00',
+        'emergency': '#DC2626',
+        'on-emergency': '#FFFFFF',
+        'emergency-container': '#FFEDEA',
+        'on-emergency-container': '#690005',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '20px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Noto Sans TC"', 'sans-serif'],
+        'headline': ['"Noto Sans TC"', 'sans-serif'],
+        'title': ['"Noto Sans TC"', 'sans-serif'],
+        'body': ['"Noto Sans TC"', 'sans-serif'],
+        'label': ['"Noto Sans TC"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-page-bg text-on-surface font-body antialiased">
+  <div class="min-h-screen max-w-md mx-auto flex flex-col pb-24">
+
+    <!-- Top Header -->
+    <header class="px-page-margin pt-6 pb-4 flex items-center justify-between gap-gutter-md">
+      <div class="flex flex-col gap-0.5">
+        <span class="font-label text-label-md text-primary" data-design-text-token="label-md">理賠進度與證據</span>
+        <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">理賠管理</h1>
+      </div>
+      <a href="../sos-emergency/SosEmergency.html" aria-label="SOS 緊急救援" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-emergency text-on-emergency font-label text-label-md shadow-sm hover:opacity-95 shrink-0">
+        <span data-design-text-token="label-md">SOS</span>
+      </a>
+    </header>
+
+    <!-- Main Content -->
+    <main class="px-page-margin flex flex-col gap-section">
+
+      <!-- 事件卡片列表 -->
+      <section aria-label="理賠事件列表" class="flex flex-col gap-gutter-lg">
+
+        <!-- 事件卡 1 -->
+        <article class="bg-surface rounded-lg p-gutter-lg border border-outline-variant shadow-[0_2px_12px_rgba(15,118,110,0.06)] flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-9 h-9 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
+                <span class="material-symbols-rounded text-[20px]" aria-hidden="true">luggage</span>
+              </span>
+              <div>
+                <h2 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">行李損壞理賠</h2>
+                <p class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">國泰產險 享樂遊 甲方案</p>
+              </div>
+            </div>
+            <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums shrink-0">
+              <span data-design-text-token="label-sm">距離申請截止還有 23 天</span>
+            </span>
+          </header>
+
+          <!-- 進度條：已送件 → 審核中 → 已核付 -->
+          <div class="flex flex-col gap-gutter-sm pt-2">
+            <div class="grid grid-cols-3 gap-gutter-xs items-center">
+              <div class="h-2 rounded-full bg-secondary"></div>
+              <div class="h-2 rounded-full bg-secondary"></div>
+              <div class="h-2 rounded-full bg-surface-container-high"></div>
+            </div>
+            <div class="grid grid-cols-3 text-center font-label text-label-sm">
+              <span class="text-primary" data-design-text-token="label-sm">已送件</span>
+              <span class="text-primary" data-design-text-token="label-sm">審核中</span>
+              <span class="text-on-surface-variant" data-design-text-token="label-sm">已核付</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 事件卡 2 -->
+        <article class="bg-surface rounded-lg p-gutter-lg border border-outline-variant shadow-[0_2px_12px_rgba(15,118,110,0.06)] flex flex-col gap-gutter-md">
+          <header class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-9 h-9 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
+                <span class="material-symbols-rounded text-[20px]" aria-hidden="true">schedule</span>
+              </span>
+              <div>
+                <h2 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">班機延誤定額補償</h2>
+                <p class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">CI100 延誤 4.5 小時</p>
+              </div>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm shrink-0" data-design-text-token="label-sm">
+              已完成核付
+            </span>
+          </header>
+
+          <div class="flex flex-col gap-gutter-sm pt-2">
+            <div class="grid grid-cols-3 gap-gutter-xs items-center">
+              <div class="h-2 rounded-full bg-secondary"></div>
+              <div class="h-2 rounded-full bg-secondary"></div>
+              <div class="h-2 rounded-full bg-secondary"></div>
+            </div>
+            <div class="grid grid-cols-3 text-center font-label text-label-sm">
+              <span class="text-primary" data-design-text-token="label-sm">已送件</span>
+              <span class="text-primary" data-design-text-token="label-sm">審核中</span>
+              <span class="text-primary" data-design-text-token="label-sm">已核付</span>
+            </div>
+          </div>
+        </article>
+
+      </section>
+
+      <!-- 證據收納夾 -->
+      <section aria-label="證據收納夾" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <h2 class="font-title text-title-lg text-on-surface" data-design-text-token="title-lg">證據收納夾</h2>
+          <span class="font-body text-body-sm text-on-surface-variant tabular-nums" data-design-text-token="body-sm">共 3 份檔案</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-gutter-md">
+          <figure class="bg-surface rounded-lg overflow-hidden border border-outline-variant shadow-[0_2px_10px_rgba(15,118,110,0.05)] flex flex-col">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrCo3yiwINKKeL2YDggwycd_WjippQ_b9mX-fCfINIp89sc5whjvprXf31UTZQtkGnDoqHoFWq9ErQp_6Ryw219y_-JiyI9XvfUQCstxb_QoWA7HVvZHzH8ISeGb31j4p88-q3yAGLfNR2c1wBILbYxPiS87akSqnkciGXJ4MzEWz51H-xxjH_gpLD0qi9pG5dCCLOxBKl2qvqaz8ord4Q4iUeqTZ_Yh_CuDNjuqpzuwju4Ty0rsOdzJGVi_dYj4WPVa33g" alt="行李箱輪子損壞照片" class="w-full h-28 object-cover" data-stitch-original-src="a21e4e10e94d2fd6===../../images/evidence_suitcase_damage.jpg">
+            <figcaption class="p-gutter-md flex flex-col gap-0.5">
+              <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">行李輪破損</span>
+              <span class="font-body text-body-sm text-on-surface-variant tabular-nums" data-design-text-token="body-sm">1/10 14:22 · 成田機場 T2</span>
+            </figcaption>
+          </figure>
+
+          <figure class="bg-surface rounded-lg overflow-hidden border border-outline-variant shadow-[0_2px_10px_rgba(15,118,110,0.05)] flex flex-col">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAb9LfBAWfNFqlxWS2pMyd_FX1-35oo8y9x1ZifiAan_TCoiPajWZUm4VJ4eNdr2bWFchomW-i43EwOqyWlOxHmSQhKxMqm67rswE3ZoPMAJMaBiJwG5rnwjHstsZnzSfusYuYjEFQK_D9jrqKiKM6uSULOwKTgNvekYj1IiydKiVyLhOz5VMnx2tPvb45VH9LryKZGGm2mI_yfexFSxjl15IQPU1oev5ZNS2ompxXCl8uCrtOkF6nqHvL_SQ" alt="航空公司行李事故報告 PIR" class="w-full h-28 object-cover" data-stitch-original-src="c452acc93e3ad2a7===../../images/evidence_pir_form.jpg">
+            <figcaption class="p-gutter-md flex flex-col gap-0.5">
+              <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">PIR 事故報告</span>
+              <span class="font-body text-body-sm text-on-surface-variant tabular-nums" data-design-text-token="body-sm">1/10 14:48 · 華航櫃台</span>
+            </figcaption>
+          </figure>
+
+          <figure class="bg-surface rounded-lg overflow-hidden border border-outline-variant shadow-[0_2px_10px_rgba(15,118,110,0.05)] flex flex-col">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDEUUqowh_7VagDIUvDapT7Q-3iosxKCj2WUFY9AbFNBBXmebvIAl-WqGb92M9dJkeF_QBaG2vaRg7ZkI3tNmWCG2Rm6_IKIn7sNIlB0rkZhTjvg-JRZCcxgbFgEUjkdkK9L0Ksj9VXYn1x9Vj9WK_LSqCcflL0-90WrTxhJft191drrDn_VXxBN_qkD543vsjxLDURDECh7V4eubXjV1FXH9LPqLr8mNvGf6vxUWhUMx9qEhyxLtJR9u2ABLWUdvC6" alt="登機證與行李條" class="w-full h-28 object-cover" data-stitch-original-src="48fcbe66f4a425a4===../../images/evidence_boarding_pass.jpg">
+            <figcaption class="p-gutter-md flex flex-col gap-0.5">
+              <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">登機證與行李條</span>
+              <span class="font-body text-body-sm text-on-surface-variant tabular-nums" data-design-text-token="body-sm">1/10 08:30 · 桃園機場 T2</span>
+            </figcaption>
+          </figure>
+
+          <button type="button" class="rounded-lg border-2 border-dashed border-outline-variant bg-surface-container-low flex flex-col items-center justify-center gap-gutter-xs p-gutter-lg text-primary hover:bg-surface-container transition-colors min-h-[168px]">
+            <span class="material-symbols-rounded text-[28px]" aria-hidden="true">add_a_photo</span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">新增證據照片</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 底部按鈕 -->
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg bg-primary text-on-primary font-label text-label-lg shadow-sm hover:opacity-95 active:scale-[0.99] transition-transform duration-state-change">
+        <span class="material-symbols-rounded text-[20px]" aria-hidden="true">folder_zip</span>
+        <span data-design-text-token="label-lg">匯出理賠申請包</span>
+      </button>
+
+    </main>
+
+    <!-- Bottom Navigation Bar (5 Tabs) -->
+    <nav aria-label="主要導覽" class="fixed bottom-0 left-0 right-0 z-30 bg-surface border-t border-outline-variant shadow-[0_-2px_10px_rgba(15,118,110,0.05)]">
+      <div class="max-w-md mx-auto grid grid-cols-5 h-16">
+        <a href="../home/Home.html" class="flex flex-col items-center justify-center gap-0.5 text-on-surface-variant hover:text-primary transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-[22px]" aria-hidden="true">home</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">首頁</span>
+        </a>
+        <a href="../compare/Compare.html" class="flex flex-col items-center justify-center gap-0.5 text-on-surface-variant hover:text-primary transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-[22px]" aria-hidden="true">balance</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">比價</span>
+        </a>
+        <a href="../home/Home.html#coverage" class="flex flex-col items-center justify-center gap-0.5 text-on-surface-variant hover:text-primary transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-[22px]" aria-hidden="true">verified_user</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">我的保障</span>
+        </a>
+        <a href="../ai-chat/AiChat.html" class="flex flex-col items-center justify-center gap-0.5 text-on-surface-variant hover:text-primary transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-[22px]" aria-hidden="true">smart_toy</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">AI 問答</span>
+        </a>
+        <a href="../claims/Claims.html" aria-current="page" class="flex flex-col items-center justify-center gap-0.5 text-primary">
+          <span class="material-symbols-rounded text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">receipt_long</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">理賠</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+
+</body></html>
