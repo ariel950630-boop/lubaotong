@@ -9,8 +9,8 @@ import type { AppScreen, Trip, UserPolicy } from '../types';
 import { Icon } from './Icon';
 
 interface SosEmergencyViewProps {
-  trip: Trip;
-  userPolicy: UserPolicy;
+  trip: Trip | null;
+  userPolicy: UserPolicy | null;
   isAuthenticated: boolean;
   onRequestLogin: (reason?: string) => void;
   onBack: () => void;
@@ -32,8 +32,8 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
   onBack,
   onShowToast,
 }) => {
-  const [address, setAddress] = useState(trip.currentAddress);
-  const [coords, setCoords] = useState(trip.coordinates);
+  const [address, setAddress] = useState(trip?.currentAddress ?? '');
+  const [coords, setCoords] = useState(trip?.coordinates ?? '');
   const [activeSheet, setActiveSheet] = useState<
     null | 'call' | 'share' | 'hospitals' | 'embassy' | 'phrases'
   >(null);
@@ -41,7 +41,7 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
 
   const handleCopyLocation = async () => {
     const text = isAuthenticated
-      ? `${address} (${coords})｜保單號：${userPolicy.policyNumber}`
+      ? `${address} (${coords})${userPolicy?.policyNumber ? `｜保單號：${userPolicy.policyNumber}` : ''}`
       : `${address} (${coords})`;
     try {
       await navigator.clipboard.writeText(text);
@@ -134,7 +134,7 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
                     保單號碼
                   </span>
                   <span className="font-mono text-[18px] font-medium text-on-surface tabular-nums">
-                    {userPolicy.policyNumber}
+                    {userPolicy?.policyNumber || '尚未新增保單'}
                   </span>
                 </div>
                 <div className="flex flex-col gap-0.5">
@@ -142,7 +142,7 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
                     保險公司
                   </span>
                   <span className="font-headline text-[18px] font-bold text-on-surface">
-                    {userPolicy.insurerDisplay}
+                    {userPolicy?.insurerDisplay || '—'}
                   </span>
                 </div>
               </div>
@@ -366,26 +366,28 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
                 </p>
                 <div className="rounded-lg bg-emergency-container/60 border border-emergency/30 p-4 flex flex-col gap-1.5">
                   <span className="text-[11px] text-on-emergency-container font-medium">
-                    {userPolicy.insurerName}海外急難救助專線
+                    {userPolicy?.insurerName || '保險公司'}海外急難救助專線
                   </span>
                   <span className="font-mono text-[20px] font-bold text-emergency tabular-nums">
-                    {userPolicy.emergencyHotline}
+                    {userPolicy?.emergencyHotline || '尚未設定專線'}
                   </span>
                   <span className="font-mono text-[13px] text-on-surface tabular-nums">
-                    保單號：{userPolicy.policyNumber}
+                    保單號：{userPolicy?.policyNumber || '尚未新增'}
                   </span>
                 </div>
-                <a
-                  href={`tel:${userPolicy.emergencyHotline}`}
-                  onClick={() => {
-                    setActiveSheet(null);
-                    onShowToast('正在啟動緊急救助通話');
-                  }}
-                  className="w-full py-3.5 rounded-lg bg-emergency text-on-emergency font-label text-[15px] font-semibold text-center flex items-center justify-center gap-2 hover:opacity-95"
-                >
-                  <Icon name="call" className="text-[20px]" />
-                  <span>立即撥打 {userPolicy.emergencyHotline}</span>
-                </a>
+                {userPolicy?.emergencyHotline && (
+                  <a
+                    href={`tel:${userPolicy.emergencyHotline}`}
+                    onClick={() => {
+                      setActiveSheet(null);
+                      onShowToast('正在啟動緊急救助通話');
+                    }}
+                    className="w-full py-3.5 rounded-lg bg-emergency text-on-emergency font-label text-[15px] font-semibold text-center flex items-center justify-center gap-2 hover:opacity-95"
+                  >
+                    <Icon name="call" className="text-[20px]" />
+                    <span>立即撥打 {userPolicy.emergencyHotline}</span>
+                  </a>
+                )}
               </>
             ) : (
               <>
@@ -447,7 +449,7 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
             </div>
             <div className="rounded-md bg-surface-container-low border border-outline-variant p-3 text-[13px] text-on-surface">
               {isAuthenticated
-                ? `位置訊息：「我目前在 ${address}（${coords}），保單號 ${userPolicy.policyNumber}。」`
+                ? `位置訊息：「我目前在 ${address}（${coords}）${userPolicy?.policyNumber ? `，保單號 ${userPolicy.policyNumber}` : ''}。」`
                 : `位置訊息：「我目前在 ${address}（${coords}）。」`}
             </div>
             <div className="flex flex-col gap-2">

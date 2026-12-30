@@ -5,21 +5,35 @@ import {
   type AppScreen,
   type Companion,
   type CoverageItem,
+  type CreateFlightInput,
+  type CreateTripInput,
   type DailyCheckin,
   type Flight,
+  type FlightStatus,
   type Trip,
   type UserPolicy,
 } from '../types';
 import { AvatarImg } from './ResilientImage';
 import { Icon } from './Icon';
 
+const FLIGHT_STATUS_OPTIONS: FlightStatus[] = ['正常', '延誤', '取消', '已落地'];
+const FLIGHT_LEG_OPTIONS = ['去程', '回程', '轉機'];
+
 interface HomeViewProps {
-  trip: Trip;
-  primaryFlight: Flight;
-  userPolicy: UserPolicy;
+  trip: Trip | null;
+  flights: Flight[];
+  primaryFlight: Flight | null;
+  tripLoading: boolean;
+  tripError: string | null;
+  isAuthenticated: boolean;
+  onRetryTrip: () => void;
+  onCreateTrip: (input: CreateTripInput) => Promise<void>;
+  onCreateFlight: (input: CreateFlightInput) => Promise<void>;
+  onUpdateFlightStatus: (flightId: string, status: FlightStatus) => Promise<void>;
+  onJoinTripByCode: (code: string) => Promise<void>;
+  userPolicy: UserPolicy | null;
   dailyCheckins: DailyCheckin[];
   companions: Companion[];
-  onAddCompanion: (name: string, phone: string) => void;
   coverageItems: CoverageItem[];
   onNavigate: (screen: AppScreen) => void;
   requireAuth: (reason: string, action: () => void) => void;
@@ -28,11 +42,19 @@ interface HomeViewProps {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   trip,
+  flights,
   primaryFlight,
+  tripLoading,
+  tripError,
+  isAuthenticated,
+  onRetryTrip,
+  onCreateTrip,
+  onCreateFlight,
+  onUpdateFlightStatus,
+  onJoinTripByCode,
   userPolicy,
   dailyCheckins,
   companions,
-  onAddCompanion,
   coverageItems,
   onNavigate,
   requireAuth,
@@ -42,9 +64,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [showNotifModal, setShowNotifModal] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showOfflineCardModal, setShowOfflineCardModal] = useState(false);
+  const [showAddTripModal, setShowAddTripModal] = useState(false);
+  const [showAddFlightModal, setShowAddFlightModal] = useState(false);
 
-  const [inviteName, setInviteName] = useState('');
-  const [invitePhone, setInvitePhone] = useState('');
+  const [tripDestination, setTripDestination] = useState('');
+  const [tripStartDate, setTripStartDate] = useState('');
+  const [tripEndDate, setTripEndDate] = useState('');
+  const [tripTimezone, setTripTimezone] = useState('Asia/Tokyo');
+  const [tripSubmitting, setTripSubmitting] = useState(false);
+  const [tripFormError, setTripFormError] = useState<string | null>(null);
+
+  const [flightCode, setFlightCode] = useState('');
+  const [flightLeg, setFlightLeg] = useState('去程');
+  const [flightDate, setFlightDate] = useState('');
+  const [departureAirport, setDepartureAirport] = useState('');
+  const [arrivalAirport, setArrivalAirport] = useState('');
+  const [scheduledDeparture, setScheduledDeparture] = useState('');
+  const [scheduledArrival, setScheduledArrival] = useState('');
+  const [flightSubmitting, setFlightSubmitting] = useState(false);
+  const [flightFormError, setFlightFormError] = useState<string | null>(null);
+  const [updatingFlightId, setUpdatingFlightId] = useState<string | null>(null);
+
+  const [joinCode, setJoinCode] = useState('');
+  const [joiningTrip, setJoiningTrip] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const unreadCount = notifications.filter((n) => n.unread).length;
   const coveredCount = coverageItems.filter((c) => c.covered).length;
@@ -53,28 +96,126 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
   };
 
-  const handleInviteSubmit = (e: React.FormEvent) => {
+  const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inviteName.trim()) return;
-    onAddCompanion(inviteName.trim(), invitePhone.trim() || '+886 900-123-456');
-    setInviteName('');
-    setInvitePhone('');
-    setShowInviteModal(false);
-    onShowToast(`已邀請 ${inviteName.trim()} 加入共享旅程保障`);
+    const trimmed = joinCode.trim();
+    if (!trimmed) {
+      setJoinError('請輸入旅程邀請碼');
+      return;
+    }
+    setJoiningTrip(true);
+    setJoinError(null);
+    try {
+      await onJoinTripByCode(trimmed);
+      setJoinCode('');
+      setShowInviteModal(false);
+    } catch (err) {
+      setJoinError(err instanceof Error ? err.message : '加入旅程失敗，請確認邀請碼');
+    } finally {
+      setJoiningTrip(false);
+    }
   };
 
-  const tripDates = formatTripDatesRange(trip);
+  const openAddTripModal = () => {
+    requireAuth('登入後即可新增與管理你的旅程。', () => {
+      setTripFormError(null);
+      setShowAddTripModal(true);
+    });
+  };
+
+  const openAddFlightModal = () => {
+    if (!trip) return;
+    setFlightFormError(null);
+    setFlightDate((prev) => prev || trip.startDate);
+    setShowAddFlightModal(true);
+  };
+
+  const handleTripSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tripDestination.trim() || !tripStartDate || !tripEndDate) {
+      setTripFormError('請填寫目的地與出發／回程日期');
+      return;
+    }
+    if (tripEndDate < tripStartDate) {
+      setTripFormError('回程日期不能早於出發日期');
+      return;
+    }
+    setTripSubmitting(true);
+    setTripFormError(null);
+    try {
+      await onCreateTrip({
+        destination: tripDestination.trim(),
+        startDate: tripStartDate,
+        endDate: tripEndDate,
+        timezone: tripTimezone.trim() || 'Asia/Tokyo',
+      });
+      setTripDestination('');
+      setTripStartDate('');
+      setTripEndDate('');
+      setShowAddTripModal(false);
+    } catch (err) {
+      setTripFormError(err instanceof Error ? err.message : '新增旅程失敗，請稍後再試');
+    } finally {
+      setTripSubmitting(false);
+    }
+  };
+
+  const handleFlightSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trip) return;
+    if (!flightCode.trim() || !flightDate) {
+      setFlightFormError('請填寫班機號碼與日期');
+      return;
+    }
+    setFlightSubmitting(true);
+    setFlightFormError(null);
+    try {
+      await onCreateFlight({
+        tripId: trip.id,
+        flightCode: flightCode.trim(),
+        leg: flightLeg,
+        flightDate,
+        departureAirport: departureAirport.trim(),
+        arrivalAirport: arrivalAirport.trim(),
+        scheduledDeparture: scheduledDeparture ? `${flightDate}T${scheduledDeparture}` : '',
+        scheduledArrival: scheduledArrival ? `${flightDate}T${scheduledArrival}` : '',
+      });
+      setFlightCode('');
+      setDepartureAirport('');
+      setArrivalAirport('');
+      setScheduledDeparture('');
+      setScheduledArrival('');
+      setShowAddFlightModal(false);
+    } catch (err) {
+      setFlightFormError(err instanceof Error ? err.message : '新增航班失敗，請稍後再試');
+    } finally {
+      setFlightSubmitting(false);
+    }
+  };
+
+  const handleStatusChange = async (flightId: string, nextStatus: FlightStatus) => {
+    setUpdatingFlightId(flightId);
+    try {
+      await onUpdateFlightStatus(flightId, nextStatus);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '更新航班狀態失敗');
+    } finally {
+      setUpdatingFlightId(null);
+    }
+  };
+
+  const tripDates = trip ? formatTripDatesRange(trip) : '';
   const latestCheckin = dailyCheckins[0];
 
   const handleDownloadOfflineCard = () => {
     const content = [
       '=== 旅保通 TravelCare 離線緊急救助卡 ===',
-      `目的地：${trip.destination} (${tripDates})`,
-      `時區：${trip.timezone}`,
-      `去程班機：${primaryFlight.flightCode} (${primaryFlight.status})`,
-      `保單號碼：${userPolicy.policyNumber}`,
-      `保險公司：${userPolicy.insurerDisplay}`,
-      `24小時海外急難救助：${userPolicy.emergencyHotline}`,
+      `目的地：${trip ? `${trip.destination} (${tripDates})` : '尚未設定旅程'}`,
+      `時區：${trip?.timezone || '—'}`,
+      `航班：${primaryFlight ? `${primaryFlight.flightCode} (${primaryFlight.status})` : '尚未新增航班'}`,
+      `保單號碼：${userPolicy?.policyNumber || '尚未新增'}`,
+      `保險公司：${userPolicy?.insurerDisplay || '尚未新增'}`,
+      `24小時海外急難救助：${userPolicy?.emergencyHotline || '—'}`,
       `駐日代表處急難專線：+81 80-1009-7179`,
       `推薦醫院：日本赤十字社醫療中心 (+81 3-3400-1311)`,
     ].join('\n');
@@ -83,7 +224,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `TravelCare_離線緊急救助卡_${userPolicy.policyNumber}.txt`;
+    a.download = `TravelCare_離線緊急救助卡_${userPolicy?.policyNumber || '未登錄保單'}.txt`;
     a.click();
     URL.revokeObjectURL(url);
     onShowToast('已下載離線緊急救助卡，無網路時也可查看');
@@ -142,63 +283,193 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="lg:col-span-7 flex flex-col gap-6">
           {/* 目前旅程大卡片 */}
           <section aria-label="目前旅程">
-            <article className="bg-surface rounded-lg p-5 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-4">
-              <header className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3">
+            {tripLoading ? (
+              <article className="bg-surface rounded-lg p-5 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex items-center gap-3 text-[14px] text-on-surface-variant">
+                <Icon name="progress_activity" className="text-[20px] text-primary animate-spin" aria-hidden="true" />
+                <span>正在讀取你的旅程資料…</span>
+              </article>
+            ) : tripError ? (
+              <article
+                role="alert"
+                className="bg-surface rounded-lg p-5 border border-emergency/40 flex flex-col gap-3"
+              >
+                <div className="flex items-start gap-2.5 text-emergency">
+                  <Icon name="error" className="text-[22px] shrink-0" aria-hidden="true" />
+                  <div className="flex flex-col gap-1">
+                    <h2 className="font-title text-[16px] font-semibold">讀取旅程失敗</h2>
+                    <p className="font-body text-[13px] text-on-surface-variant">{tripError}</p>
+                  </div>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={onRetryTrip}
+                    className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold hover:opacity-95"
+                  >
+                    重新載入
+                  </button>
+                </div>
+              </article>
+            ) : !trip ? (
+              <article className="bg-surface rounded-lg p-5 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-4">
+                <div className="flex items-start gap-3">
                   <span className="w-11 h-11 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
                     <Icon name="flight_takeoff" className="text-[24px]" aria-hidden="true" />
                   </span>
-                  <div>
+                  <div className="flex flex-col gap-1">
                     <p className="font-label text-[12px] font-medium text-on-surface-variant">
                       目前旅程
                     </p>
-                    <h2 className="font-headline text-[22px] font-bold text-on-surface leading-[30px]">
-                      {trip.destination}
+                    <h2 className="font-headline text-[19px] font-bold text-on-surface leading-[26px]">
+                      還沒有旅程，新增一趟吧
                     </h2>
+                    <p className="font-body text-[13px] text-on-surface-variant">
+                      {isAuthenticated
+                        ? '建立旅程後就能管理航班狀態、同行旅伴與行前保障檢查。'
+                        : '登入後即可建立並同步你的旅程與航班資訊。'}
+                    </p>
                   </div>
                 </div>
-                <span
-                  role="status"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label text-[12px] font-medium"
+                <div>
+                  <button
+                    type="button"
+                    onClick={openAddTripModal}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 transition-opacity"
+                  >
+                    <Icon name="add" className="text-[18px]" aria-hidden="true" />
+                    <span>{isAuthenticated ? '新增旅程' : '登入並新增旅程'}</span>
+                  </button>
+                </div>
+              </article>
+            ) : (
+              <article className="bg-surface rounded-lg p-5 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-4">
+                <header className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <span className="w-11 h-11 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
+                      <Icon name="flight_takeoff" className="text-[24px]" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <p className="font-label text-[12px] font-medium text-on-surface-variant">
+                        目前旅程 · {trip.timezone}
+                      </p>
+                      <h2 className="font-headline text-[22px] font-bold text-on-surface leading-[30px]">
+                        {trip.destination}
+                      </h2>
+                    </div>
+                  </div>
+                  {primaryFlight && (
+                    <span
+                      role="status"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label text-[12px] font-medium"
+                    >
+                      <span className="w-2 h-2 rounded-full bg-secondary" aria-hidden="true" />
+                      <span>{primaryFlight.status}</span>
+                    </span>
+                  )}
+                </header>
+
+                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-outline-variant">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-[11px] font-medium text-on-surface-variant">
+                      旅程日期
+                    </span>
+                    <span className="font-title text-[15px] font-semibold text-on-surface tabular-nums">
+                      {tripDates}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-label text-[11px] font-medium text-on-surface-variant">
+                      代表航班
+                    </span>
+                    <span className="font-mono text-[13px] font-medium text-on-surface tabular-nums">
+                      {primaryFlight ? primaryFlight.flightCode : '尚未新增'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Flights list with manual status update */}
+                <div className="flex flex-col gap-2 pt-3 border-t border-outline-variant">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-label text-[12px] font-semibold text-on-surface">
+                      航班資訊（{flights.length} 筆）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={openAddFlightModal}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-semibold hover:bg-secondary-container transition-colors"
+                    >
+                      <Icon name="add" className="text-[16px]" aria-hidden="true" />
+                      <span>新增航班</span>
+                    </button>
+                  </div>
+
+                  {flights.length === 0 ? (
+                    <p className="text-[12px] text-on-surface-variant bg-surface-container-low rounded-md px-3 py-2.5">
+                      尚未新增航班資料，可點擊右上角「新增航班」紀錄班機資訊。
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-2">
+                      {flights.map((f) => (
+                        <li
+                          key={f.id}
+                          className="rounded-md bg-surface-container-low border border-outline-variant px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap"
+                        >
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono text-[13px] font-semibold text-on-surface">
+                                {f.flightCode}
+                              </span>
+                              {f.leg && (
+                                <span className="px-1.5 py-0.5 rounded bg-surface text-[10px] font-medium text-on-surface-variant border border-outline-variant">
+                                  {f.leg}
+                                </span>
+                              )}
+                              <span className="text-[11px] text-on-surface-variant tabular-nums">
+                                {f.flightDate}
+                              </span>
+                            </div>
+                            {(f.departureAirport || f.arrivalAirport) && (
+                              <span className="text-[11px] text-on-surface-variant font-mono">
+                                {f.departureAirport || '—'} → {f.arrivalAirport || '—'}
+                              </span>
+                            )}
+                          </div>
+                          <select
+                            aria-label={`更新 ${f.flightCode} 航班狀態`}
+                            value={f.status}
+                            disabled={updatingFlightId === f.id}
+                            onChange={(e) =>
+                              void handleStatusChange(f.id, e.target.value as FlightStatus)
+                            }
+                            className="rounded-md border border-outline-variant bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface focus:border-primary focus:outline-none disabled:opacity-60"
+                          >
+                            {FLIGHT_STATUS_OPTIONS.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('luggage-check')}
+                  className="w-full flex items-center justify-between px-3 py-2.5 min-h-[44px] rounded-md bg-surface-container-low border border-outline-variant hover:bg-surface-container transition-colors duration-150 text-left"
                 >
-                  <span className="w-2 h-2 rounded-full bg-secondary" aria-hidden="true" />
-                  <span>{primaryFlight.status}</span>
-                </span>
-              </header>
-
-              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-outline-variant">
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-label text-[11px] font-medium text-on-surface-variant">
-                    出發日期
-                  </span>
-                  <span className="font-title text-[15px] font-semibold text-on-surface tabular-nums">
-                    {tripDates}
-                  </span>
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-label text-[11px] font-medium text-on-surface-variant">
-                    去程班機
-                  </span>
-                  <span className="font-mono text-[13px] font-medium text-on-surface tabular-nums">
-                    {primaryFlight.flightCode}
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('luggage-check')}
-                className="w-full flex items-center justify-between px-3 py-2.5 min-h-[44px] rounded-md bg-surface-container-low border border-outline-variant hover:bg-surface-container transition-colors duration-150 text-left"
-              >
-                <div className="flex items-center gap-2">
-                  <Icon name="luggage" className="text-[18px] text-primary" aria-hidden="true" />
-                  <span className="font-label text-[12px] font-medium text-on-surface">
-                    抵達後快速行李檢查
-                  </span>
-                </div>
-                <Icon name="chevron_right" className="text-[18px] text-on-surface-variant" aria-hidden="true" />
-              </button>
-            </article>
+                  <div className="flex items-center gap-2">
+                    <Icon name="luggage" className="text-[18px] text-primary" aria-hidden="true" />
+                    <span className="font-label text-[12px] font-medium text-on-surface">
+                      抵達後快速行李檢查
+                    </span>
+                  </div>
+                  <Icon name="chevron_right" className="text-[18px] text-on-surface-variant" aria-hidden="true" />
+                </button>
+              </article>
+            )}
           </section>
 
           {/* 今日提醒區塊 */}
@@ -426,71 +697,78 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* Invite Companion Modal */}
+      {/* Invite / Join Trip Modal */}
       {showInviteModal && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="邀請同行旅伴"
+          aria-label="分享邀請碼或加入旅程"
           className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]">
             <div className="flex items-center justify-between">
-              <h2 className="font-headline text-[18px] font-bold text-on-surface">邀請同行旅伴</h2>
+              <h2 className="font-headline text-[18px] font-bold text-on-surface">
+                邀請旅伴／加入旅程
+              </h2>
               <button
                 type="button"
-                onClick={() => setShowInviteModal(false)}
+                onClick={() => {
+                  setJoinError(null);
+                  setShowInviteModal(false);
+                }}
                 aria-label="關閉視窗"
                 className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
               >
                 <Icon name="close" className="text-[20px]" />
               </button>
             </div>
-            <p className="text-[13px] text-on-surface-variant">
-              同行旅伴將可共享本次東京旅程保單號與 SOS 緊急聯絡人位置資訊。
-            </p>
-            <form onSubmit={handleInviteSubmit} className="flex flex-col gap-3">
+
+            {trip && (
+              <div className="rounded-md bg-surface-container-low border border-outline-variant p-3.5 flex flex-col gap-2">
+                <span className="text-[12px] text-on-surface-variant">
+                  分享此邀請碼給旅伴，對方登入後即可加入「{trip.destination}」旅程：
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[16px] font-semibold text-primary tabular-nums">
+                    {trip.inviteCode || '尚未產生'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!trip.inviteCode}
+                    onClick={() => {
+                      navigator.clipboard?.writeText(trip.inviteCode);
+                      onShowToast(`已複製旅程邀請碼：${trip.inviteCode}`);
+                    }}
+                    className="px-3 py-1.5 rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-semibold hover:bg-secondary-container transition-colors disabled:opacity-50"
+                  >
+                    複製邀請碼
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={(e) => void handleJoinSubmit(e)} className="flex flex-col gap-3 pt-1 border-t border-outline-variant">
               <div className="flex flex-col gap-1">
-                <label className="text-[12px] font-medium text-on-surface-variant">旅伴暱稱</label>
+                <label className="text-[12px] font-medium text-on-surface-variant">
+                  輸入別人的邀請碼加入旅程
+                </label>
                 <input
                   type="text"
                   required
-                  value={inviteName}
-                  onChange={(e) => setInviteName(e.target.value)}
-                  placeholder="例如：小宇"
-                  className="rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-[12px] font-medium text-on-surface-variant">聯絡電話（選填）</label>
-                <input
-                  type="tel"
-                  value={invitePhone}
-                  onChange={(e) => setInvitePhone(e.target.value)}
-                  placeholder="+886 912-345-678"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  placeholder="輸入旅程邀請碼"
                   className="rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
                 />
               </div>
-              <div className="flex items-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(
-                      `加入我的旅保通${trip.destination}旅程（${tripDates}），邀請碼：${trip.inviteCode}，保單號：${userPolicy.policyNumber}`
-                    );
-                    onShowToast(`已複製旅伴邀請碼 ${trip.inviteCode} 與保單資訊`);
-                  }}
-                  className="flex-1 py-2.5 px-3 rounded-md bg-primary-container text-on-primary-container font-label text-[13px] font-semibold hover:bg-secondary-container transition-colors"
-                >
-                  複製邀請連結
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2.5 px-3 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold hover:opacity-95 transition-opacity"
-                >
-                  新增旅伴
-                </button>
-              </div>
+              {joinError && <p className="text-[12px] text-emergency">{joinError}</p>}
+              <button
+                type="submit"
+                disabled={joiningTrip || !joinCode.trim()}
+                className="w-full py-2.5 px-3 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold hover:opacity-95 disabled:opacity-50"
+              >
+                {joiningTrip ? '加入中…' : '加入旅程'}
+              </button>
             </form>
           </div>
         </div>
@@ -522,17 +800,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex justify-between">
                 <span className="text-on-surface-variant">保單號碼</span>
                 <span className="font-mono font-medium text-on-surface tabular-nums">
-                  {userPolicy.policyNumber}
+                  {userPolicy?.policyNumber || '尚未新增保單'}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-on-surface-variant">保險公司</span>
-                <span className="font-semibold text-on-surface">{userPolicy.insurerDisplay}</span>
+                <span className="font-semibold text-on-surface">
+                  {userPolicy?.insurerDisplay || '—'}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-on-surface-variant">24H 急難救助</span>
                 <span className="font-mono font-medium text-emergency tabular-nums">
-                  {userPolicy.emergencyHotline}
+                  {userPolicy?.emergencyHotline || '—'}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -562,6 +842,203 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <span>下載救助卡</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Trip Modal */}
+      {showAddTripModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="新增旅程"
+          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-[18px] font-bold text-on-surface">新增旅程</h2>
+              <button
+                type="button"
+                onClick={() => setShowAddTripModal(false)}
+                aria-label="關閉視窗"
+                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+              >
+                <Icon name="close" className="text-[20px]" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleTripSubmit(e)} className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="text-[12px] font-medium text-on-surface-variant">目的地</label>
+                <input
+                  type="text"
+                  required
+                  value={tripDestination}
+                  onChange={(e) => setTripDestination(e.target.value)}
+                  placeholder="例如：日本東京"
+                  className="rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">出發日期</label>
+                  <input
+                    type="date"
+                    required
+                    value={tripStartDate}
+                    onChange={(e) => setTripStartDate(e.target.value)}
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">回程日期</label>
+                  <input
+                    type="date"
+                    required
+                    value={tripEndDate}
+                    onChange={(e) => setTripEndDate(e.target.value)}
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[12px] font-medium text-on-surface-variant">時區</label>
+                <input
+                  type="text"
+                  value={tripTimezone}
+                  onChange={(e) => setTripTimezone(e.target.value)}
+                  placeholder="Asia/Tokyo"
+                  className="rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                />
+              </div>
+              {tripFormError && (
+                <p className="text-[12px] text-emergency">{tripFormError}</p>
+              )}
+              <button
+                type="submit"
+                disabled={tripSubmitting}
+                className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 disabled:opacity-60 mt-1"
+              >
+                {tripSubmitting ? '儲存中…' : '建立旅程'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Flight Modal */}
+      {showAddFlightModal && trip && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="新增航班"
+          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)] max-h-[88vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-[18px] font-bold text-on-surface">新增航班</h2>
+              <button
+                type="button"
+                onClick={() => setShowAddFlightModal(false)}
+                aria-label="關閉視窗"
+                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+              >
+                <Icon name="close" className="text-[20px]" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleFlightSubmit(e)} className="flex flex-col gap-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">班機號碼</label>
+                  <input
+                    type="text"
+                    required
+                    value={flightCode}
+                    onChange={(e) => setFlightCode(e.target.value)}
+                    placeholder="例如：CI100"
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">航段</label>
+                  <select
+                    value={flightLeg}
+                    onChange={(e) => setFlightLeg(e.target.value)}
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+                  >
+                    {FLIGHT_LEG_OPTIONS.map((leg) => (
+                      <option key={leg} value={leg}>
+                        {leg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[12px] font-medium text-on-surface-variant">日期</label>
+                <input
+                  type="date"
+                  required
+                  value={flightDate}
+                  onChange={(e) => setFlightDate(e.target.value)}
+                  className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">出發機場</label>
+                  <input
+                    type="text"
+                    value={departureAirport}
+                    onChange={(e) => setDepartureAirport(e.target.value)}
+                    placeholder="TPE"
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">抵達機場</label>
+                  <input
+                    type="text"
+                    value={arrivalAirport}
+                    onChange={(e) => setArrivalAirport(e.target.value)}
+                    placeholder="NRT"
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">預定出發時間</label>
+                  <input
+                    type="time"
+                    value={scheduledDeparture}
+                    onChange={(e) => setScheduledDeparture(e.target.value)}
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">預定抵達時間</label>
+                  <input
+                    type="time"
+                    value={scheduledArrival}
+                    onChange={(e) => setScheduledArrival(e.target.value)}
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-on-surface-variant">
+                新增後狀態預設為「正常」，之後可於首頁手動更新航班狀態。
+              </p>
+              {flightFormError && (
+                <p className="text-[12px] text-emergency">{flightFormError}</p>
+              )}
+              <button
+                type="submit"
+                disabled={flightSubmitting}
+                className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 disabled:opacity-60 mt-1"
+              >
+                {flightSubmitting ? '儲存中…' : '新增航班'}
+              </button>
+            </form>
           </div>
         </div>
       )}

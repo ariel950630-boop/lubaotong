@@ -49,6 +49,7 @@ export interface Flight {
   tripId: string;
   flightCode: string;
   flightDate: string; // YYYY-MM-DD
+  leg?: string; // 去程 / 回程 / 轉機
   departureAirport: string;
   arrivalAirport: string;
   scheduledDeparture: string; // ISO or HH:mm with date
@@ -56,6 +57,24 @@ export interface Flight {
   scheduledArrival: string;
   actualArrival?: string;
   status: FlightStatus;
+}
+
+export interface CreateTripInput {
+  destination: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  timezone: string;
+}
+
+export interface CreateFlightInput {
+  tripId: string;
+  flightCode: string;
+  flightDate: string; // YYYY-MM-DD
+  leg: string;
+  departureAirport: string;
+  arrivalAirport: string;
+  scheduledDeparture: string;
+  scheduledArrival: string;
 }
 
 export interface UserPolicy {
@@ -121,6 +140,7 @@ export interface Companion {
   role: string;
   phone: string;
   avatarUrl: string;
+  avatarId?: string;
   initials: string;
 }
 
@@ -204,10 +224,17 @@ export interface RecommendationCriteria {
   hasCreditCardCoverage: boolean;
 }
 
+export interface ChatMessagePoint {
+  text: string;
+  citation: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  summary?: string;
+  points?: ChatMessagePoint[];
   citation?: string;
   disclaimer?: string;
   isError?: boolean;
@@ -273,10 +300,66 @@ export interface AuthUser {
   provider: AuthProvider;
   nickname: string;
   avatarId: string;
+  phone?: string;
   privacyConsentAccepted: boolean;
   privacyConsentAt?: string; // ISO timestamp
   profileCompleted: boolean;
   createdAt: string; // ISO timestamp
+}
+
+export interface CreateUserPolicyInput {
+  tripId: string | null;
+  tiiProductId: string;
+  policyNo: string;
+  startAt: string; // YYYY-MM-DD
+  endAt: string; // YYYY-MM-DD
+  purchasedAt?: string; // YYYY-MM-DD
+}
+
+export interface DbIncident {
+  id: string;
+  user_policy_id: string | null;
+  trip_id: string | null;
+  flight_id: string | null;
+  item: string;
+  occurred_at: string | null;
+  delay_hours: number | null;
+  notice_deadline: string | null;
+  claim_deadline: string | null;
+  reported_at: string | null;
+  status: ClaimStatus;
+  paid_at: string | null;
+  paid_amount: number | null;
+}
+
+export interface DbIncidentChecklistItem {
+  id: string;
+  incident_id: string;
+  doc_type: string;
+  done: boolean;
+  evidence_id: string | null;
+}
+
+export interface DbEvidenceRow {
+  id: string;
+  incident_id: string;
+  doc_type: string;
+  kind: string | null;
+  file_path: string;
+  taken_at: string | null;
+  lat: number | null;
+  lng: number | null;
+  signedUrl?: string;
+}
+
+export interface CreateIncidentInput {
+  userPolicyId: string | null;
+  tiiProductId: string | null;
+  tripId: string | null;
+  flightId: string | null;
+  item: string;
+  occurredAt: string; // YYYY-MM-DD or ISO
+  delayHours?: number | null;
 }
 
 export interface AvatarOption {
@@ -285,5 +368,57 @@ export interface AvatarOption {
   icon: string;
   bgClass: string;
   textClass: string;
+}
+
+export interface DbCompany {
+  code: string;
+  name: string;
+  kind: string | null;
+  emergency_phone: string | null;
+}
+
+export interface DbCurrentPolicy {
+  tii_product_id: string;
+  company_code: string;
+  company_name: string;
+  name_raw: string;
+  product_type: string | null;
+  category: string | null;
+  category_codes: string[] | null;
+}
+
+export interface DbCoverage {
+  tii_product_id: string;
+  item: string;
+  item_code: string | null;
+  category_code: string | null;
+  clause_no: string | null;
+  benefit_type: string | null;
+  threshold_hours: number | null;
+  step_hours: number | null;
+  max_times: number | null;
+  notice_days: number | null;
+  claim_limit_years: number | null;
+  required_docs: string[] | null;
+  exclusions_highlight: string[] | null;
+  evidence: string | null;
+}
+
+export interface DbCoverageItemRef {
+  item: string;
+  item_code: string;
+  category_code: string | null;
+  sort_order: number | null;
+}
+
+export interface PolicyWithCoverages extends DbCurrentPolicy {
+  company: DbCompany | null;
+  coverages: DbCoverage[];
+}
+
+export interface PolicyCatalogData {
+  policies: PolicyWithCoverages[];
+  coverageItemRefs: DbCoverageItemRef[];
+  companies: DbCompany[];
 }
 

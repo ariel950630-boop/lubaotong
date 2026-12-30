@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,26 +24,148 @@ function getGeminiClient() {
   });
 }
 
+interface MatchedClause {
+  tii_product_id: string;
+  policy_name: string;
+  clause_no: string;
+  chapter: string | null;
+  title: string | null;
+  content: string;
+  similarity: number;
+}
+
+function getSupabaseClient(): SupabaseClient | null {
+  const url = process.env.VITE_SUPABASE_URL;
+  const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) {
+    return null;
+  }
+  return createClient(url, key);
+}
+
+async function embedQuestion(question: string, apiKey: string): Promise<number[]> {
+  const res = await fetch(
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        content: { parts: [{ text: question }] },
+        taskType: 'RETRIEVAL_QUERY',
+        outputDimensionality: 768,
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`向量轉換失敗（HTTP ${res.status}）：${errText}`);
+  }
+
+  const data = (await res.json()) as {
+    embedding?: { values?: number[] };
+  };
+  const values = data.embedding?.values;
+  if (!Array.isArray(values) || values.length === 0) {
+    throw new Error('向量轉換失敗：未取得有效的 embedding 數值。');
+  }
+  return values;
+}
+
+let chatRequestSeq = 0;
+
 app.post('/api/chat', async (req, res) => {
+  const reqLabel = `#${++chatRequestSeq}`;
   try {
-    const { message, history = [], policyContext } = req.body as {
+    const { message, history = [], product_ids } = req.body as {
       message?: string;
       history?: Array<{ role: 'user' | 'assistant'; text: string }>;
-      policyContext?: string;
+      product_ids?: unknown;
     };
 
-    if (!message || !message.trim()) {
+    const question = message?.trim();
+    if (!question) {
       res.status(400).json({ error: '請輸入您想詢問的保單問題。' });
       return;
     }
 
+    const apiKey = process.env.GEMINI_API_KEY;
     const ai = getGeminiClient();
-    if (!ai) {
+    if (!ai || !apiKey) {
       res.status(503).json({
-        error: '尚未設定 GEMINI_API_KEY，請於 Settings > Secrets 面板確認您的 API 金鑰設定。',
+        error: '尚未設定 GEMINI_API_KEY，請於 .env 確認您的 API 金鑰設定。',
       });
       return;
     }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      res.status(503).json({
+        error: '尚未設定 VITE_SUPABASE_URL 或 VITE_SUPABASE_PUBLISHABLE_KEY，無法查詢條款資料庫。',
+      });
+      return;
+    }
+
+    const sanitizedProductIds = Array.isArray(product_ids)
+      ? product_ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : [];
+
+    // 1. 問題轉成 768 維向量（RETRIEVAL_QUERY）
+    const embedTimer = `/api/chat ${reqLabel} 問題轉向量`;
+    console.time(embedTimer);
+    let queryEmbedding: number[];
+    try {
+      queryEmbedding = await embedQuestion(question, apiKey);
+    } finally {
+      console.timeEnd(embedTimer);
+    }
+
+    // 2. 用 Supabase match_clauses 找出最相關的 4 段條款
+    const matchTimer = `/api/chat ${reqLabel} match_clauses`;
+    console.time(matchTimer);
+    let clausesData: unknown;
+    let rpcError: { message: string } | null = null;
+    try {
+      const result = await supabase.rpc('match_clauses', {
+        query_embedding: queryEmbedding,
+        match_count: 4,
+        product_ids: sanitizedProductIds.length > 0 ? sanitizedProductIds : null,
+        min_similarity: 0.5,
+      });
+      clausesData = result.data;
+      rpcError = result.error;
+    } finally {
+      console.timeEnd(matchTimer);
+    }
+
+    if (rpcError) {
+      console.error('Supabase match_clauses error:', rpcError);
+      res.status(502).json({ error: `查詢條款資料庫失敗：${rpcError.message}` });
+      return;
+    }
+
+    const clauses = (clausesData ?? []) as MatchedClause[];
+
+    // 找不到條款時直接回覆，不呼叫 Gemini
+    if (clauses.length === 0) {
+      res.json({
+        summary: '找不到相關條款',
+        points: [],
+        disclaimer: '實際理賠以保險公司審核為準',
+      });
+      return;
+    }
+
+    // 3. 把查到的條款（每段最多前 800 字）放進提示詞
+    const context = clauses
+      .map(
+        (c) =>
+          `【${c.policy_name} 第${c.clause_no}條 ${c.title ?? ''}】\n${(c.content ?? '').slice(0, 800)}`
+      )
+      .join('\n\n');
 
     const historyText = history
       .slice(-6)
@@ -50,66 +173,95 @@ app.post('/api/chat', async (req, res) => {
       .join('\n');
 
     const prompt = [
-      historyText ? `先前對話紀錄：\n${historyText}\n` : '',
-      `目前查詢保單：${policyContext || '國泰產險 享樂遊海外旅遊險 甲方案（東京 5 天，保單號 CT-2026-JP-884920）'}`,
-      `旅客提問：${message.trim()}`,
+      historyText ? `先前對話紀錄：\n${historyText}` : '',
+      `條款：\n${context}`,
+      `使用者問題：${question}`,
     ]
       .filter(Boolean)
       .join('\n\n');
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
-      input: prompt,
-      store: false,
-      system_instruction: `你是「旅保通 TravelCare」的專業旅遊保險 AI 保單助理，使用繁體中文（台灣用語）回答。
-旅客目前的保單為「國泰產險 享樂遊海外旅遊險 甲方案」，主要保障包含：
-1. 班機延誤：達 4 小時以上採定額給付 1,000 元，需檢附登機證與航空公司延誤證明，不限餐飲收據金額。
-2. 行李損失：實支實付最高 6,000 元，離開機場前須先至航空公司櫃台開立行李事故報告（PIR）並拍照存證。
-3. 海外突發疾病醫療：實支實付最高 50 萬元，日本就醫需保留診斷證明書、醫療收據正本、明細表，回國後可向健保署申請核退及保險理賠。
-4. 申請理賠期限：一般保險事故發生後應於 5 日內通知，理賠申請權利自得為請求之日起 2 年內有效，建議回國後 30 天內備齊正本文件提出申請。
-5. 信用卡附贈旅平險：定額給付之不便險通常依各家條款可各自申請（需視保單是否為實支實付或定額），實支實付醫療與行李損失則須留意正本收據與損害填補原則（可用副本或差額理賠視條款而定）。
-
-請給予簡潔、直接、實用的繁體中文解答（約 60～130 字），並在 citation 欄位提供明確的條款出處（例如「國泰產險 旅行不便保險 第 12 條」或「國泰產險 海外突發疾病醫療健康保險 第 8 條」），在 disclaimer 欄位填寫「實際理賠以保險公司審核為準」。`,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            answer: {
-              type: 'string',
-              description: '清晰實用的繁體中文保單條款回答',
-            },
-            citation: {
-              type: 'string',
-              description: '對應條款出處名稱，不含「條款出處：」前綴',
-            },
-            disclaimer: {
-              type: 'string',
-              description: '簡短免責提醒，預設為 實際理賠以保險公司審核為準',
-            },
-          },
-          required: ['answer', 'citation', 'disclaimer'],
+    const geminiTimer = `/api/chat ${reqLabel} Gemini 生成`;
+    console.time(geminiTimer);
+    let rawText: string | undefined;
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.6-flash',
+        input: prompt,
+        store: false,
+        generation_config: {
+          thinking_level: 'minimal',
         },
-      },
-    });
+        system_instruction: `你是旅遊保險理賠助手，使用繁體中文（台灣用語）回答。
+只能根據提示詞提供的「條款」回答，先給一句結論（summary），再分點說明（points，總共不超過 5 點），每點（text）都要精簡清楚，並在該點的 citation 欄位附上實際用到的「保單名稱 第幾條」（不含「條款出處：」前綴）。
+條款裡沒有寫到的，請直接說「條款沒有寫到，建議向保險公司確認」，不要猜測或自行補充金額、天數、條款內容。
+在 disclaimer 欄位填寫「實際理賠以保險公司審核為準」。`,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: {
+                type: 'string',
+                description: '一句話的結論',
+              },
+              points: {
+                type: 'array',
+                description: '分點說明，總共不超過 5 點',
+                items: {
+                  type: 'object',
+                  properties: {
+                    text: {
+                      type: 'string',
+                      description: '該重點的說明文字',
+                    },
+                    citation: {
+                      type: 'string',
+                      description: '該重點對應的「保單名稱 第幾條」，不含「條款出處：」前綴',
+                    },
+                  },
+                  required: ['text', 'citation'],
+                },
+              },
+              disclaimer: {
+                type: 'string',
+                description: '簡短免責提醒，預設為 實際理賠以保險公司審核為準',
+              },
+            },
+            required: ['summary', 'points', 'disclaimer'],
+          },
+        },
+      });
+      rawText = interaction.output_text?.trim();
+    } finally {
+      console.timeEnd(geminiTimer);
+    }
 
-    const rawText = interaction.output_text?.trim();
     if (!rawText) {
       res.status(502).json({ error: 'AI 助理暫時無法產生回應，請稍後再試。' });
       return;
     }
 
     const parsed = JSON.parse(rawText) as {
-      answer: string;
-      citation: string;
-      disclaimer: string;
+      summary?: string;
+      points?: Array<{ text?: string; citation?: string }>;
+      disclaimer?: string;
     };
 
+    const points = Array.isArray(parsed.points)
+      ? parsed.points
+          .slice(0, 5)
+          .filter((p) => p && typeof p.text === 'string' && p.text.trim().length > 0)
+          .map((p) => ({
+            text: p.text!.trim(),
+            citation: typeof p.citation === 'string' ? p.citation.trim() : '',
+          }))
+      : [];
+
     res.json({
-      answer: parsed.answer,
-      citation: parsed.citation || '國泰產險 享樂遊海外旅遊險條款',
-      disclaimer: parsed.disclaimer || '實際理賠以保險公司審核為準',
+      summary: parsed.summary?.trim() || '請參考以下條款重點：',
+      points,
+      disclaimer: parsed.disclaimer?.trim() || '實際理賠以保險公司審核為準',
     });
   } catch (err: unknown) {
     console.error('Gemini /api/chat error:', err);

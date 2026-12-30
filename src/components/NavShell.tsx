@@ -5,8 +5,8 @@ import { Icon } from './Icon';
 
 interface NavShellProps {
   activeScreen: AppScreen;
-  trip: Trip;
-  primaryFlight: Flight;
+  trip: Trip | null;
+  primaryFlight: Flight | null;
   onNavigate: (screen: AppScreen) => void;
   showBottomNav?: boolean;
   children: React.ReactNode;
@@ -54,16 +54,29 @@ export const NavShell: React.FC<NavShellProps> = ({
 
           {/* Active Trip Pill-free Summary */}
           <div className="rounded-lg bg-surface-container-low border border-outline-variant p-3.5 flex flex-col gap-1">
-            <div className="flex items-center justify-between text-[12px] text-on-surface-variant">
-              <span>目前旅程</span>
-              <span className="font-medium text-primary">{primaryFlight.status}</span>
-            </div>
-            <div className="font-title text-[15px] font-semibold text-on-surface">
-              {trip.destination} · {formatTripDatesRange(trip)}
-            </div>
-            <div className="font-mono text-[12px] text-on-surface-variant tabular-nums">
-              班機 {primaryFlight.flightCode}
-            </div>
+            {trip ? (
+              <>
+                <div className="flex items-center justify-between text-[12px] text-on-surface-variant">
+                  <span>目前旅程</span>
+                  {primaryFlight && (
+                    <span className="font-medium text-primary">{primaryFlight.status}</span>
+                  )}
+                </div>
+                <div className="font-title text-[15px] font-semibold text-on-surface">
+                  {trip.destination} · {formatTripDatesRange(trip)}
+                </div>
+                <div className="font-mono text-[12px] text-on-surface-variant tabular-nums">
+                  {primaryFlight ? `班機 ${primaryFlight.flightCode}` : '尚未新增航班'}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-[12px] text-on-surface-variant">目前旅程</div>
+                <div className="font-title text-[14px] font-semibold text-on-surface">
+                  尚無旅程
+                </div>
+              </>
+            )}
           </div>
 
           <nav className="flex flex-col gap-1.5" aria-label="主要導覽">

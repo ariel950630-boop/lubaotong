@@ -14,12 +14,12 @@ import { AvatarImg } from './ResilientImage';
 import { Icon } from './Icon';
 
 interface DailyCheckinViewProps {
-  trip: Trip;
-  primaryFlight: Flight;
+  trip: Trip | null;
+  primaryFlight: Flight | null;
   userSettings: UserSettings;
   checkins: DailyCheckin[];
   companions: Companion[];
-  onAddCheckin: (checkin: Omit<DailyCheckin, 'id'>) => void;
+  onAddCheckin: (checkin: Omit<DailyCheckin, 'id'>) => Promise<void> | void;
   onNavigate: (screen: AppScreen) => void;
   onShowToast: (msg: string) => void;
 }
@@ -97,16 +97,28 @@ export const DailyCheckinView: React.FC<DailyCheckinViewProps> = ({
   onShowToast,
 }) => {
   const [status, setStatus] = useState<CheckinStatus>('safe');
-  const [location, setLocation] = useState(trip.currentAddress);
+  const [location, setLocation] = useState(trip?.currentAddress ?? '');
   const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const needsHealthConsent =
+    status === 'unwell' && !userSettings.medicalRecordConsent;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!trip) {
+      onShowToast('請先至首頁新增一趟旅程，再送出每日回報');
+      return;
+    }
+    if (needsHealthConsent) {
+      onShowToast('請先至設定開啟「同意記錄就醫狀況」後再回報身體不適');
+      return;
+    }
     const now = new Date();
     const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
       now.getDate()
     ).padStart(2, '0')}`;
-    const trimmedLocation = location.trim() || trip.currentAddress;
+    const trimmedLocation = location.trim() || trip.currentAddress || '';
     const trimmedNote =
       note.trim() ||
       (status === 'safe'
@@ -115,21 +127,22 @@ export const DailyCheckinView: React.FC<DailyCheckinViewProps> = ({
         ? '感到些微不適，已先行休息留意狀況。'
         : '目前需要協助，請旅伴或緊急聯絡人聯繫我。');
 
-    onAddCheckin({
-      tripId: trip.id,
-      date,
-      checkedAt: now.toISOString(),
-      status,
-      note: trimmedNote,
-      location: trimmedLocation,
-    });
-
-    setNote('');
-    onShowToast(
-      status === 'need_help'
-        ? '已送出求助回報，建議立即前往 SOS 緊急救援'
-        : '已完成每日平安關懷回報'
-    );
+    setSubmitting(true);
+    try {
+      await onAddCheckin({
+        tripId: trip.id,
+        date,
+        checkedAt: now.toISOString(),
+        status,
+        note: trimmedNote,
+        location: trimmedLocation,
+      });
+      setNote('');
+    } catch {
+      // Error toast is already handled by parent
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const sortedCheckins = [...checkins].sort((a, b) =>
@@ -154,7 +167,7 @@ export const DailyCheckinView: React.FC<DailyCheckinViewProps> = ({
               每日關懷
             </h1>
             <p className="font-body text-[12px] text-on-surface-variant">
-              {trip.destination} · {formatTripDatesRange(trip)}
+              {trip ? `${trip.destination} · ${formatTripDatesRange(trip)}` : '尚未設定旅程'}
             </p>
           </div>
         </div>
@@ -185,17 +198,17 @@ export const DailyCheckinView: React.FC<DailyCheckinViewProps> = ({
                   </span>
                   <div className="flex items-baseline gap-2 flex-wrap">
                     <span className="font-headline text-[18px] font-bold text-on-surface">
-                      {trip.destination}
+                      {trip?.destination || '尚未設定旅程'}
                     </span>
                     <span className="font-mono text-[12px] text-on-surface-variant">
-                      {trip.timezone}
+                      {trip?.timezone || '—'}
                     </span>
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label text-[11px] font-medium shrink-0">
                   <Icon name="flight_takeoff" className="text-[14px]" aria-hidden="true" />
                   <span>
-                    {primaryFlight.flightCode} · {primaryFlight.status}
+                    {primaryFlight ? `${primaryFlight.flightCode} · ${primaryFlight.status}` : '尚未新增航班'}
                   </span>
                 </span>
               </div>
@@ -239,7 +252,7 @@ export const DailyCheckinView: React.FC<DailyCheckinViewProps> = ({
               aria-label="今日平安回報"
               className="bg-surface rounded-lg p-5 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)]"
             >
-              <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+              <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
                 <div className="flex items-center justify-between">
                   <h2 className="font-title text-[16px] font-semibold text-on-surface">
                     今日平安狀態回報
@@ -276,6 +289,31 @@ export const DailyCheckinView: React.FC<DailyCheckinViewProps> = ({
                   })}
                 </div>
 
+                {needsHealthConsent && (
+                  <div
+                    role="alert"
+                    className="rounded-lg bg-warning-container/60 border border-warning/40 p-3.5 flex items-center justify-between gap-3 flex-wrap"
+                  >
+                    <div className="flex items-center gap-2 text-[13px] text-on-warning-container font-medium">
+                      <Icon name="lock" className="text-[20px]" aria-hidden="true" />
+                      <span>尚未開啟「就醫狀況紀錄同意」，請先至設定開啟後再回報身體不適。</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('settings')}
+                      className="px-3.5 py-2 rounded-md bg-primary text-on-primary font-label text-[12px] font-semibold hover:opacity-95 shrink-0"
+                    >
+                      前往設定開啟
+                    </button>
+                  </div>
+                )}
+
+                {!trip && (
+                  <div className="rounded-lg bg-surface-container-low border border-outline-variant p-3.5 text-[13px] text-on-surface-variant">
+                    目前還沒有旅程，請先至首頁新增旅程後再送出每日關懷回報。
+                  </div>
+                )}
+
                 {status === 'need_help' && (
                   <div className="rounded-lg bg-emergency-container/60 border border-emergency/30 p-3.5 flex items-center justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-2 text-[13px] text-on-emergency-container font-medium">
@@ -304,7 +342,7 @@ export const DailyCheckinView: React.FC<DailyCheckinViewProps> = ({
                     type="text"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
-                    placeholder={trip.currentAddress}
+                    placeholder={trip?.currentAddress || '輸入目前所在位置'}
                     className="w-full px-3.5 py-2.5 rounded-md bg-surface-container-low border border-outline-variant text-[14px] text-on-surface focus:outline-none focus:border-primary"
                   />
                 </div>
@@ -328,14 +366,15 @@ export const DailyCheckinView: React.FC<DailyCheckinViewProps> = ({
 
                 <button
                   type="submit"
-                  className={`w-full py-3.5 px-4 min-h-[48px] rounded-lg font-label text-[15px] font-semibold transition-opacity hover:opacity-95 flex items-center justify-center gap-2 ${
+                  disabled={!trip || needsHealthConsent || submitting}
+                  className={`w-full py-3.5 px-4 min-h-[48px] rounded-lg font-label text-[15px] font-semibold transition-opacity hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2 ${
                     status === 'need_help'
                       ? 'bg-emergency text-on-emergency'
                       : 'bg-primary text-on-primary'
                   }`}
                 >
                   <Icon name="send" className="text-[20px]" aria-hidden="true" />
-                  <span>送出關懷回報</span>
+                  <span>{submitting ? '儲存中…' : '送出關懷回報'}</span>
                 </button>
               </form>
             </section>

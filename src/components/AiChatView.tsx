@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CHAT_SUGGESTIONS } from '../data/travelData';
-import type { AppScreen, ChatMessage } from '../types';
+import type { AppScreen, ChatMessage, ChatMessagePoint } from '../types';
 import { Icon } from './Icon';
 
 interface AiChatViewProps {
   messages: ChatMessage[];
+  selectedProductIds?: string[];
   onAddMessage: (msg: ChatMessage) => void;
   onNavigate: (screen: AppScreen) => void;
   pendingPrompt?: string | null;
@@ -28,6 +29,7 @@ function renderFormattedText(text: string): React.ReactNode {
 
 export const AiChatView: React.FC<AiChatViewProps> = ({
   messages,
+  selectedProductIds = [],
   onAddMessage,
   onNavigate,
   pendingPrompt,
@@ -64,10 +66,15 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     setIsSending(true);
 
     try {
-      const historyPayload = messages.slice(-6).map((m) => ({
-        role: m.role,
-        text: m.text.replace(/<\/?strong>/g, ''),
-      }));
+      const historyPayload = messages.slice(-6).map((m) => {
+        const plainText = m.summary
+          ? [m.summary, ...(m.points ?? []).map((p) => `- ${p.text}`)].join('\n')
+          : m.text.replace(/<\/?strong>/g, '');
+        return {
+          role: m.role,
+          text: plainText,
+        };
+      });
 
       const response = await fetch('/api/chat', {
         method: 'POST',
@@ -75,17 +82,18 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
         body: JSON.stringify({
           message: trimmed,
           history: historyPayload,
+          ...(selectedProductIds.length > 0 ? { product_ids: selectedProductIds } : {}),
         }),
       });
 
       const data = (await response.json()) as {
-        answer?: string;
-        citation?: string;
+        summary?: string;
+        points?: ChatMessagePoint[];
         disclaimer?: string;
         error?: string;
       };
 
-      if (!response.ok || !data.answer) {
+      if (!response.ok || !data.summary) {
         onAddMessage({
           id: `err-${Date.now()}`,
           role: 'assistant',
@@ -98,8 +106,9 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
       onAddMessage({
         id: `ai-${Date.now()}`,
         role: 'assistant',
-        text: data.answer,
-        citation: data.citation,
+        text: data.summary,
+        summary: data.summary,
+        points: Array.isArray(data.points) ? data.points : [],
         disclaimer: data.disclaimer || '實際理賠以保險公司審核為準',
       });
     } catch {
@@ -132,7 +141,9 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
               AI 保單助理
             </h1>
             <p className="font-body text-[12px] text-on-surface-variant">
-              即時查詢你的東京旅平險條款
+              {selectedProductIds.length > 0
+                ? `已鎖定 ${selectedProductIds.length} 張保單條款查詢`
+                : '查詢全部最新保單條款'}
             </p>
           </div>
         </div>
@@ -171,17 +182,30 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
                       : 'bg-surface text-on-surface border-outline-variant'
                   }`}
                 >
-                  <p className="font-body text-[14px] leading-[22px] text-pretty">
-                    {renderFormattedText(msg.text)}
-                  </p>
-
-                  {msg.citation && (
-                    <div className="rounded-sm bg-surface-container px-3 py-2 flex items-center gap-1.5 text-on-surface-variant">
-                      <Icon name="menu_book" className="text-[16px] text-primary shrink-0" aria-hidden="true" />
-                      <span className="font-label text-[11px] font-medium">
-                        條款出處：{msg.citation}
-                      </span>
-                    </div>
+                  {msg.summary ? (
+                    <>
+                      <p className="font-body text-[14px] font-semibold leading-[22px] text-pretty">
+                        {msg.summary}
+                      </p>
+                      {msg.points && msg.points.length > 0 && (
+                        <ul className="list-disc pl-5 flex flex-col gap-2.5">
+                          {msg.points.map((point, idx) => (
+                            <li key={idx} className="font-body text-[14px] leading-[22px] text-pretty">
+                              <div>{point.text}</div>
+                              {point.citation && (
+                                <div className="font-label text-[11px] text-on-surface-variant mt-0.5">
+                                  {point.citation}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  ) : (
+                    <p className="font-body text-[14px] leading-[22px] text-pretty">
+                      {renderFormattedText(msg.text)}
+                    </p>
                   )}
                 </div>
                 {msg.disclaimer && (
@@ -198,7 +222,7 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
           <div className="flex justify-start">
             <div className="rounded-lg rounded-bl-sm bg-surface text-on-surface-variant px-4 py-3 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex items-center gap-2 text-[13px]">
               <Icon name="progress_activity" className="text-[18px] text-primary animate-spin" />
-              <span>正在查詢保單條款與理賠規定...</span>
+              <span>正在查詢條款…</span>
             </div>
           </div>
         )}

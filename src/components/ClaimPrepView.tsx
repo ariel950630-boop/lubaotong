@@ -1,80 +1,91 @@
-import React, { useMemo, useRef } from 'react';
-import {
-  COVERAGE_CATEGORY_LABELS,
-  type AppScreen,
-  type CoverageItem,
-  type EvidenceDocType,
-  type EvidenceFile,
-  type PrepChecklistItem,
+import React, { useMemo, useRef, useState } from 'react';
+import type {
+  AppScreen,
+  DbEvidenceRow,
+  DbIncident,
+  DbIncidentChecklistItem,
 } from '../types';
 import { Icon } from './Icon';
 
 interface ClaimPrepViewProps {
-  coverageItems: CoverageItem[];
-  selectedCategory?: CoverageItem['category'];
-  checkedDocIds: Record<string, boolean>;
-  onToggleDoc: (docId: string) => void;
-  onAddEvidence: (file: EvidenceFile) => void;
+  incidents: DbIncident[];
+  checklistItems: DbIncidentChecklistItem[];
+  evidenceFiles: DbEvidenceRow[];
+  onToggleChecklistItem: (checklistId: string, done: boolean) => Promise<void>;
+  onUploadEvidence: (params: {
+    file: File;
+    incidentId: string;
+    docType: string;
+    checklistId?: string;
+  }) => Promise<void>;
   onNavigate: (screen: AppScreen) => void;
   onShowToast: (msg: string) => void;
 }
 
 export const ClaimPrepView: React.FC<ClaimPrepViewProps> = ({
-  coverageItems,
-  selectedCategory = 'inconvenience',
-  checkedDocIds,
-  onToggleDoc,
-  onAddEvidence,
+  incidents,
+  checklistItems,
+  evidenceFiles,
+  onToggleChecklistItem,
+  onUploadEvidence,
   onNavigate,
   onShowToast,
 }) => {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const pendingDocTypeRef = useRef<EvidenceDocType>('damage_photo');
+  const pendingTargetRef = useRef<DbIncidentChecklistItem | null>(null);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
 
-  const activeCoverage = useMemo(
-    () => coverageItems.find((item) => item.category === selectedCategory) || coverageItems[0],
-    [coverageItems, selectedCategory]
-  );
+  const activeIncident = useMemo(() => {
+    if (incidents.length === 0) return null;
+    if (selectedIncidentId) {
+      const found = incidents.find((i) => i.id === selectedIncidentId);
+      if (found) return found;
+    }
+    return incidents[0];
+  }, [incidents, selectedIncidentId]);
 
-  // Checklist generated strictly from CoverageItem.requiredDocs
-  const checklist: PrepChecklistItem[] = useMemo(
-    () =>
-      (activeCoverage?.requiredDocs || []).map((doc) => ({
-        id: doc.id,
-        docType: doc.docType,
-        title: doc.title,
-        description: doc.description,
-        required: doc.required,
-        checked: Boolean(checkedDocIds[doc.id]),
-        hasCameraAction: doc.hasCameraAction,
-      })),
-    [activeCoverage, checkedDocIds]
-  );
+  const activeChecklist = useMemo(() => {
+    if (!activeIncident) return [];
+    return checklistItems.filter((c) => c.incident_id === activeIncident.id);
+  }, [activeIncident, checklistItems]);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const evidenceById = useMemo(() => {
+    const map = new Map<string, DbEvidenceRow>();
+    for (const ev of evidenceFiles) {
+      map.set(ev.id, ev);
+    }
+    return map;
+  }, [evidenceFiles]);
+
+  const handleToggle = async (item: DbIncidentChecklistItem) => {
+    try {
+      await onToggleChecklistItem(item.id, !item.done);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '更新勾選狀態失敗');
+    }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      onAddEvidence({
-        id: `ev-${Date.now()}`,
-        title: file.name.replace(/\.[^/.]+$/, '').slice(0, 18) || '行李損壞現場照',
-        takenAt: new Date().toISOString(),
-        locationName: '機場取證上傳',
-        lat: 35.7719,
-        lng: 140.3881,
-        uploadedBy: '我',
-        incidentId: 'inc-luggage-damage',
-        docType: pendingDocTypeRef.current,
-        imageUrl: typeof reader.result === 'string' ? reader.result : '',
-        alt: file.name,
-        fallbackIcon: 'photo_camera',
-      });
-      onShowToast('已將現場照片存進證據收納夾！');
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    const target = pendingTargetRef.current;
+    pendingTargetRef.current = null;
+    if (!file || !target || !activeIncident) return;
+
+    setUploadingId(target.id);
+    try {
+      await onUploadEvidence({
+        file,
+        incidentId: activeIncident.id,
+        docType: target.doc_type,
+        checklistId: target.id,
+      });
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '上傳照片失敗');
+    } finally {
+      setUploadingId(null);
+    }
   };
 
   return (
@@ -83,8 +94,8 @@ export const ClaimPrepView: React.FC<ClaimPrepViewProps> = ({
       <header className="px-4 lg:px-8 pt-6 pb-4 flex items-center gap-3">
         <button
           type="button"
-          onClick={() => onNavigate('luggage-check')}
-          aria-label="返回行李檢查"
+          onClick={() => onNavigate('claims')}
+          aria-label="返回理賠管理"
           className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-surface text-on-surface border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] hover:bg-surface-container transition-colors duration-150 shrink-0"
         >
           <Icon name="arrow_back" className="text-[20px]" aria-hidden="true" />
@@ -94,106 +105,132 @@ export const ClaimPrepView: React.FC<ClaimPrepViewProps> = ({
         </h1>
       </header>
 
-      {/* Main Content */}
       <main className="px-4 lg:px-8 flex flex-col gap-5 max-w-2xl">
-        {/* 上方琥珀色提醒條 */}
-        <div
-          role="alert"
-          className="rounded-lg bg-warning-container text-on-warning-container border border-warning px-4 py-3.5 flex items-center gap-3"
-        >
-          <Icon name="warning" className="text-[22px] text-on-warning-container shrink-0" aria-hidden="true" />
-          <p className="font-title text-[15px] font-semibold">離開機場前請先完成以下步驟</p>
-        </div>
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => void handlePhotoUpload(e)}
+        />
 
-        {/* 步驟清單卡片（由保單保障項目 requiredDocs 動態產生） */}
-        <section
-          aria-label="取證步驟清單"
-          className="bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-title text-[16px] font-semibold text-on-surface">必備證明文件</h2>
-            {activeCoverage && (
-              <span className="font-label text-[12px] text-primary">
-                {COVERAGE_CATEGORY_LABELS[activeCoverage.category]}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-col divide-y divide-outline-variant">
-            {checklist.map((item) => (
-              <div key={item.id} className="py-3.5 flex items-center justify-between gap-3">
-                <label className="flex items-start gap-3 cursor-pointer flex-1">
-                  <input
-                    type="checkbox"
-                    checked={item.checked}
-                    onChange={() => onToggleDoc(item.id)}
-                    className="mt-0.5 w-5 h-5 rounded border-outline text-primary focus:ring-primary accent-primary shrink-0"
-                  />
-                  <div className="flex flex-col gap-0.5">
-                    <span
-                      className={`font-title text-[15px] font-semibold ${
-                        item.checked ? 'text-primary' : 'text-on-surface'
-                      }`}
-                    >
-                      {item.title}
-                    </span>
-                    <span className="font-body text-[12px] text-on-surface-variant">
-                      {item.description}
-                    </span>
-                  </div>
-                </label>
-
-                {item.hasCameraAction && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        pendingDocTypeRef.current = item.docType;
-                        cameraInputRef.current?.click();
-                      }}
-                      aria-label="開啟相機拍照"
-                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-medium hover:bg-secondary-container transition-colors duration-150 shrink-0"
-                    >
-                      <Icon name="photo_camera" className="text-[18px]" aria-hidden="true" />
-                      <span>拍照</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handlePhotoUpload}
-            className="hidden"
-          />
-        </section>
-
-        {/* 下方適用保單卡片 */}
-        <section aria-label="適用保單資訊">
-          <article className="bg-primary-container text-on-primary-container rounded-lg p-4 border border-outline-variant flex items-start gap-3">
-            <span className="w-10 h-10 rounded-md bg-surface text-primary flex items-center justify-center shrink-0">
-              <Icon name="verified_user" className="text-[22px]" aria-hidden="true" />
-            </span>
-            <div className="flex flex-col gap-1">
-              <span className="font-label text-[11px] font-medium text-primary">預估理賠試算</span>
-              <p className="font-title text-[15px] font-semibold text-on-primary-container text-pretty tabular-nums">
-                {activeCoverage?.estimatedPayoutText}
-              </p>
+        {!activeIncident ? (
+          <section className="bg-surface rounded-lg p-6 border border-outline-variant flex flex-col gap-3">
+            <h2 className="font-title text-[16px] font-semibold text-on-surface">
+              尚未建立理賠事故
+            </h2>
+            <p className="font-body text-[13px] text-on-surface-variant">
+              建立事故後，系統會依據保單條款的應備文件（`coverages.required_docs`）自動產生準備清單。
+            </p>
+            <div>
+              <button
+                type="button"
+                onClick={() => onNavigate('claims')}
+                className="px-4 py-2.5 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold hover:opacity-95"
+              >
+                前往新增事故
+              </button>
             </div>
-          </article>
-        </section>
+          </section>
+        ) : (
+          <>
+            <div
+              role="alert"
+              className="rounded-lg bg-warning-container text-on-warning-container border border-warning px-4 py-3.5 flex items-center gap-3"
+            >
+              <Icon name="warning" className="text-[22px] text-on-warning-container shrink-0" aria-hidden="true" />
+              <p className="font-title text-[15px] font-semibold">離開機場前請先完成以下步驟</p>
+            </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('claims')}
-          className="w-full py-3.5 min-h-[48px] rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold text-center shadow-sm hover:opacity-95 transition-opacity duration-150"
-        >
-          前往理賠管理與證據收納夾
-        </button>
+            {incidents.length > 1 && (
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-[12px] text-on-surface-variant">
+                  切換事故
+                </label>
+                <select
+                  value={activeIncident.id}
+                  onChange={(e) => setSelectedIncidentId(e.target.value)}
+                  className="rounded-md border border-outline-variant bg-surface px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                >
+                  {incidents.map((inc) => (
+                    <option key={inc.id} value={inc.id}>
+                      {inc.item}（{inc.occurred_at ? inc.occurred_at.slice(0, 10) : '—'}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <section
+              aria-label="應備文件清單"
+              className="bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-title text-[16px] font-semibold text-on-surface">
+                  必備證明文件
+                </h2>
+                <span className="font-label text-[12px] text-primary">
+                  {activeIncident.item}
+                </span>
+              </div>
+
+              {activeChecklist.length === 0 ? (
+                <p className="text-[13px] text-on-surface-variant">
+                  此事故目前沒有對應的條款應備文件清單。
+                </p>
+              ) : (
+                <ul className="divide-y divide-outline-variant">
+                  {activeChecklist.map((item) => {
+                    const linkedEvidence = item.evidence_id
+                      ? evidenceById.get(item.evidence_id)
+                      : undefined;
+                    const isUploading = uploadingId === item.id;
+
+                    return (
+                      <li key={item.id} className="py-3 flex items-start justify-between gap-3">
+                        <label className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={item.done}
+                            onChange={() => void handleToggle(item)}
+                            className="mt-1 w-4 h-4 rounded border-outline accent-primary shrink-0"
+                          />
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <span
+                              className={`text-[14px] font-medium ${
+                                item.done ? 'line-through text-on-surface-variant' : 'text-on-surface'
+                              }`}
+                            >
+                              {item.doc_type}
+                            </span>
+                            {linkedEvidence && (
+                              <span className="text-[11px] text-primary flex items-center gap-1">
+                                <Icon name="check_circle" className="text-[14px]" />
+                                <span>已附加照片</span>
+                              </span>
+                            )}
+                          </div>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={isUploading}
+                          onClick={() => {
+                            pendingTargetRef.current = item;
+                            cameraInputRef.current?.click();
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-semibold hover:bg-secondary-container shrink-0 disabled:opacity-60"
+                        >
+                          <Icon name="photo_camera" className="text-[15px]" />
+                          <span>{isUploading ? '上傳中…' : '拍照'}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
       </main>
     </div>
   );

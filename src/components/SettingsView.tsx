@@ -5,7 +5,9 @@ import {
   COVERAGE_CATEGORY_LABELS,
   type AppScreen,
   type AuthUser,
+  type CreateUserPolicyInput,
   type CreditCard,
+  type PolicyCatalogData,
   type ReminderFrequency,
   type Trip,
   type UserPolicy,
@@ -15,13 +17,16 @@ import { Icon } from './Icon';
 
 interface SettingsViewProps {
   authUser: AuthUser | null;
-  trip: Trip;
-  userPolicy: UserPolicy;
+  trip: Trip | null;
+  userPolicy: UserPolicy | null;
+  userPolicies: UserPolicy[];
+  policyCatalog: PolicyCatalogData | null;
+  onCreateUserPolicy: (input: CreateUserPolicyInput) => Promise<void>;
   creditCards: CreditCard[];
   settings: UserSettings;
-  onUpdateSettings: (next: UserSettings) => void;
+  onUpdateSettings: (next: UserSettings) => Promise<void> | void;
   onToggleCreditCard: (cardId: string) => void;
-  onUpdateProfile: (nickname: string, avatarId: string) => Promise<void> | void;
+  onUpdateProfile: (nickname: string, avatarId: string, phone?: string) => Promise<void> | void;
   onSignOut: () => Promise<void> | void;
   onDeleteAllData: () => Promise<void> | void;
   onRequestLogin: (reason?: string) => void;
@@ -40,6 +45,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   authUser,
   trip,
   userPolicy,
+  userPolicies,
+  policyCatalog,
+  onCreateUserPolicy,
   creditCards,
   settings,
   onUpdateSettings,
@@ -54,7 +62,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [editNickname, setEditNickname] = useState(authUser?.nickname || '');
   const [editAvatarId, setEditAvatarId] = useState(authUser?.avatarId || AVATAR_OPTIONS[0].id);
+  const [editPhone, setEditPhone] = useState(authUser?.phone || '');
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const [showAddPolicy, setShowAddPolicy] = useState(false);
+  const [policySearch, setPolicySearch] = useState('');
+  const [selectedProductId, setSelectedProductId] = useState('');
+  const [policyNo, setPolicyNo] = useState('');
+  const [policyStartAt, setPolicyStartAt] = useState('');
+  const [policyEndAt, setPolicyEndAt] = useState('');
+  const [policyPurchasedAt, setPolicyPurchasedAt] = useState('');
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyFormError, setPolicyFormError] = useState<string | null>(null);
 
   const [deleteStep, setDeleteStep] = useState<0 | 1 | 2>(0);
   const [deleting, setDeleting] = useState(false);
@@ -64,6 +83,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleOpenEditProfile = () => {
     setEditNickname(authUser?.nickname || '');
     setEditAvatarId(authUser?.avatarId || AVATAR_OPTIONS[0].id);
+    setEditPhone(authUser?.phone || '');
     setShowEditProfile(true);
   };
 
@@ -73,11 +93,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!trimmed) return;
     setSavingProfile(true);
     try {
-      await onUpdateProfile(trimmed, editAvatarId);
+      await onUpdateProfile(trimmed, editAvatarId, editPhone.trim());
       setShowEditProfile(false);
-      onShowToast('已更新暱稱與頭像');
+      onShowToast('已更新個人資料');
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const filteredCatalogPolicies = (policyCatalog?.policies ?? []).filter((p) => {
+    const q = policySearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      p.company_name.toLowerCase().includes(q) ||
+      p.name_raw.toLowerCase().includes(q)
+    );
+  });
+
+  const handleOpenAddPolicy = () => {
+    setPolicyFormError(null);
+    setPolicyStartAt(trip?.startDate || '');
+    setPolicyEndAt(trip?.endDate || '');
+    setShowAddPolicy(true);
+  };
+
+  const handleSavePolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProductId) {
+      setPolicyFormError('請先搜尋並選擇保單商品');
+      return;
+    }
+    if (!policyNo.trim()) {
+      setPolicyFormError('請填寫保單號碼');
+      return;
+    }
+    setSavingPolicy(true);
+    setPolicyFormError(null);
+    try {
+      await onCreateUserPolicy({
+        tripId: trip?.id ?? null,
+        tiiProductId: selectedProductId,
+        policyNo: policyNo.trim(),
+        startAt: policyStartAt,
+        endAt: policyEndAt,
+        purchasedAt: policyPurchasedAt || undefined,
+      });
+      setPolicySearch('');
+      setSelectedProductId('');
+      setPolicyNo('');
+      setPolicyPurchasedAt('');
+      setShowAddPolicy(false);
+    } catch (err) {
+      setPolicyFormError(err instanceof Error ? err.message : '新增保單失敗，請稍後再試');
+    } finally {
+      setSavingPolicy(false);
     }
   };
 
@@ -129,6 +198,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleCopyInviteCode = async () => {
+    if (!trip?.inviteCode) {
+      onShowToast('目前尚未設定旅程邀請碼');
+      return;
+    }
     try {
       await navigator.clipboard.writeText(trip.inviteCode);
       onShowToast(`已複製旅程邀請碼：${trip.inviteCode}`);
@@ -289,7 +362,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     提醒時間
                   </label>
                   <span className="font-body text-[12px] text-on-surface-variant">
-                    依旅程時區（{trip.timezone}）計算
+                    依旅程時區（{trip?.timezone || '尚未設定'}）計算
                   </span>
                 </div>
                 <input
@@ -399,13 +472,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="rounded-md bg-surface-container-low border border-outline-variant p-3 flex flex-col gap-0.5">
                   <span className="font-label text-[11px] text-on-surface-variant">目的地與日期</span>
                   <span className="font-title text-[14px] font-semibold text-on-surface">
-                    {trip.destination} · {formatTripDatesRange(trip)}
+                    {trip ? `${trip.destination} · ${formatTripDatesRange(trip)}` : '尚未設定旅程'}
                   </span>
                 </div>
                 <div className="rounded-md bg-surface-container-low border border-outline-variant p-3 flex flex-col gap-0.5">
                   <span className="font-label text-[11px] text-on-surface-variant">旅程時區</span>
                   <span className="font-mono text-[13px] font-medium text-on-surface">
-                    {trip.timezone}
+                    {trip?.timezone || '—'}
                   </span>
                 </div>
               </div>
@@ -414,7 +487,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex flex-col gap-0.5">
                   <span className="font-label text-[11px] text-on-surface-variant">旅伴邀請碼</span>
                   <span className="font-mono text-[14px] font-semibold text-primary tabular-nums">
-                    {trip.inviteCode}
+                    {trip?.inviteCode || '—'}
                   </span>
                 </div>
                 <button
@@ -427,21 +500,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
 
-              <div className="pt-2 border-t border-outline-variant flex items-center justify-between gap-2 text-[13px]">
-                <div className="flex flex-col">
-                  <span className="font-label text-[11px] text-on-surface-variant">目前保單</span>
-                  <span className="font-semibold text-on-surface">
-                    {userPolicy.insurerDisplay}
+              <div className="pt-2 border-t border-outline-variant flex flex-col gap-2 text-[13px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-label text-[11px] text-on-surface-variant">
+                    我的保單（{userPolicies.length} 張）
                   </span>
+                  {authUser && (
+                    <button
+                      type="button"
+                      onClick={handleOpenAddPolicy}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-semibold hover:bg-secondary-container"
+                    >
+                      <Icon name="add" className="text-[15px]" aria-hidden="true" />
+                      <span>新增保單</span>
+                    </button>
+                  )}
                 </div>
-                <div className="text-right">
-                  <span className="font-mono text-[12px] text-on-surface-variant block">
-                    {userPolicy.insurerCode}
-                  </span>
-                  <span className="font-mono text-[13px] font-medium text-on-surface tabular-nums">
-                    {userPolicy.policyNumber}
-                  </span>
-                </div>
+                {userPolicy ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-col min-w-0">
+                      <span className="font-semibold text-on-surface truncate">
+                        {userPolicy.insurerDisplay}
+                      </span>
+                      {userPolicy.emergencyHotline && (
+                        <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                          救援專線：{userPolicy.emergencyHotline}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="font-mono text-[12px] text-on-surface-variant block">
+                        {userPolicy.insurerCode}
+                      </span>
+                      <span className="font-mono text-[13px] font-medium text-on-surface tabular-nums">
+                        {userPolicy.policyNumber}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[12px] text-on-surface-variant">
+                    {authUser ? '尚未新增保單，點擊右上角「新增保單」綁定商品與保單號。' : '登入後即可管理個人保單。'}
+                  </p>
+                )}
               </div>
             </section>
 
@@ -596,6 +696,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="edit-profile-phone"
+                className="font-label text-[12px] font-medium text-on-surface-variant"
+              >
+                聯絡電話（旅伴共享用）
+              </label>
+              <input
+                id="edit-profile-phone"
+                type="tel"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                placeholder="+886 912-345-678"
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+              />
+            </div>
+
             <div className="flex flex-col gap-2">
               <span className="font-label text-[12px] font-medium text-on-surface-variant">
                 選擇頭像
@@ -643,6 +760,135 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="flex-1 py-2.5 px-3 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold disabled:opacity-50"
               >
                 {savingProfile ? '儲存中…' : '儲存變更'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Add User Policy Dialog */}
+      {showAddPolicy && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="新增保單"
+          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <form
+            onSubmit={(e) => void handleSavePolicy(e)}
+            className="w-full max-w-md max-h-[88vh] overflow-y-auto bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-[18px] font-bold text-on-surface">新增個人保單</h2>
+              <button
+                type="button"
+                onClick={() => setShowAddPolicy(false)}
+                aria-label="關閉"
+                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+              >
+                <Icon name="close" className="text-[20px]" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                搜尋保險公司或商品名稱
+              </label>
+              <input
+                type="text"
+                value={policySearch}
+                onChange={(e) => setPolicySearch(e.target.value)}
+                placeholder="例如：國泰、富邦、海外旅遊"
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+              />
+              <select
+                required
+                value={selectedProductId}
+                onChange={(e) => setSelectedProductId(e.target.value)}
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+              >
+                <option value="">
+                  {filteredCatalogPolicies.length > 0
+                    ? `請選擇保單（共 ${filteredCatalogPolicies.length} 筆）`
+                    : '找不到符合的保單'}
+                </option>
+                {filteredCatalogPolicies.map((p) => (
+                  <option key={p.tii_product_id} value={p.tii_product_id}>
+                    {p.company_name}｜{p.name_raw}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                保單號碼
+              </label>
+              <input
+                type="text"
+                required
+                value={policyNo}
+                onChange={(e) => setPolicyNo(e.target.value)}
+                placeholder="輸入保單號碼"
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                  起保日期
+                </label>
+                <input
+                  type="date"
+                  value={policyStartAt}
+                  onChange={(e) => setPolicyStartAt(e.target.value)}
+                  className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                  結束日期
+                </label>
+                <input
+                  type="date"
+                  value={policyEndAt}
+                  onChange={(e) => setPolicyEndAt(e.target.value)}
+                  className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                投保日期（選填）
+              </label>
+              <input
+                type="date"
+                value={policyPurchasedAt}
+                onChange={(e) => setPolicyPurchasedAt(e.target.value)}
+                className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            {policyFormError && (
+              <p className="text-[12px] text-emergency">{policyFormError}</p>
+            )}
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowAddPolicy(false)}
+                className="flex-1 py-2.5 px-3 rounded-md bg-surface-container text-on-surface font-label text-[13px] font-semibold"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={savingPolicy}
+                className="flex-1 py-2.5 px-3 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold disabled:opacity-50"
+              >
+                {savingPolicy ? '儲存中…' : '新增保單'}
               </button>
             </div>
           </form>

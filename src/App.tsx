@@ -17,35 +17,64 @@ import { SplashScreen } from './components/SplashScreen';
 import {
   COVERAGE_ITEMS,
   INITIAL_CHAT_MESSAGES,
-  INITIAL_CHECKED_DOC_IDS,
-  INITIAL_CLAIM_EVENTS,
-  INITIAL_CLAIM_REVIEWS,
-  INITIAL_COMPANIONS,
   INITIAL_CREDIT_CARDS,
-  INITIAL_DAILY_CHECKINS,
-  INITIAL_EVIDENCE_FILES,
-  INITIAL_FLIGHTS,
   INITIAL_RECOMMENDATIONS,
-  INITIAL_TRIP,
-  INITIAL_USER_POLICIES,
-  INITIAL_USER_SETTINGS,
   POLICY_PLANS,
 } from './data/travelData';
+import { fetchDailyCheckins, saveDailyCheckin } from './services/checkinService';
+import { fetchTripCompanions } from './services/companionService';
+import {
+  createIncident,
+  fetchChecklistsByIncidents,
+  fetchEvidenceByIncidents,
+  fetchIncidents,
+  toggleChecklistItem,
+  updateIncidentStatus,
+  uploadEvidenceFile,
+} from './services/incidentService';
+import { fetchPolicyCatalog } from './services/policyService';
+import {
+  DEFAULT_USER_SETTINGS,
+  fetchUserSettings,
+  updateUserSettings,
+} from './services/settingsService';
+import {
+  createFlight,
+  createTrip,
+  fetchUpcomingTripWithFlights,
+  joinTripByCode,
+  updateFlightStatus,
+} from './services/tripService';
+import { createUserPolicy, fetchUserPolicies } from './services/userPolicyService';
 import {
   deleteAllUserData,
   getCurrentUser,
   signOut as authSignOut,
+  subscribeToAuthStateChange,
   updateCurrentUser,
+  updatePassword,
 } from './services/authService';
 import type {
   AppScreen,
   AuthUser,
   ChatMessage,
+  ClaimStatus,
   Companion,
   CoverageCategory,
+  CreateFlightInput,
+  CreateIncidentInput,
+  CreateTripInput,
+  CreateUserPolicyInput,
   CreditCard,
   DailyCheckin,
-  EvidenceFile,
+  DbEvidenceRow,
+  DbIncident,
+  DbIncidentChecklistItem,
+  Flight,
+  FlightStatus,
+  PolicyCatalogData,
+  Trip,
+  UserPolicy,
   UserSettings,
 } from './types';
 import { Icon } from './components/Icon';
@@ -84,40 +113,67 @@ export default function App() {
     setShowSplash(false);
   }, []);
 
-  const trip = INITIAL_TRIP;
-  const primaryFlight = INITIAL_FLIGHTS[0];
-  const userPolicy = INITIAL_USER_POLICIES[0];
-
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => getCurrentUser());
+  const [trip, setTrip] = useState<Trip | null>(null);
+  const [flights, setFlights] = useState<Flight[]>([]);
+  const [tripLoading, setTripLoading] = useState<boolean>(false);
+  const [tripError, setTripError] = useState<string | null>(null);
+  const primaryFlight = flights[0] ?? null;
+  const [userPolicies, setUserPolicies] = useState<UserPolicy[]>([]);
+  const userPolicy = userPolicies[0] ?? null;
   const [showLoginSheet, setShowLoginSheet] = useState(false);
   const [loginReason, setLoginReason] = useState<string | undefined>(undefined);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
     const existing = getCurrentUser();
     return Boolean(existing && (!existing.privacyConsentAccepted || !existing.profileCompleted));
   });
+  const [showPasswordRecovery, setShowPasswordRecovery] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [savingRecovery, setSavingRecovery] = useState(false);
   const pendingActionRef = useRef<(() => void) | null>(null);
 
-  const [companions, setCompanions] = useState<Companion[]>(() =>
-    loadStored('tc_companions_v1', INITIAL_COMPANIONS)
-  );
+  useEffect(() => {
+    return subscribeToAuthStateChange(
+      (user) => {
+        setAuthUser(user);
+        if (user) {
+          setShowLoginSheet(false);
+          const needsOnboarding = !user.privacyConsentAccepted || !user.profileCompleted;
+          setShowOnboarding(needsOnboarding);
+          if (!needsOnboarding) {
+            const pending = pendingActionRef.current;
+            pendingActionRef.current = null;
+            if (pending) pending();
+          }
+        } else {
+          setShowOnboarding(false);
+        }
+      },
+      () => {
+        setRecoveryError(null);
+        setNewPassword('');
+        setConfirmNewPassword('');
+        setShowPasswordRecovery(true);
+      }
+    );
+  }, []);
+
+  const [companions, setCompanions] = useState<Companion[]>([]);
   const [selectedPolicyIds, setSelectedPolicyIds] = useState<string[]>(() =>
     loadStored('tc_selected_policies_v1', ['cathay-a', 'fubon-b'])
   );
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
     loadStored('tc_chat_messages_v1', INITIAL_CHAT_MESSAGES)
   );
-  const [evidenceFiles, setEvidenceFiles] = useState<EvidenceFile[]>(() =>
-    loadStored('tc_evidence_v2', INITIAL_EVIDENCE_FILES)
-  );
-  const [checkedDocIds, setCheckedDocIds] = useState<Record<string, boolean>>(() =>
-    loadStored('tc_checked_docs_v1', INITIAL_CHECKED_DOC_IDS)
-  );
-  const [dailyCheckins, setDailyCheckins] = useState<DailyCheckin[]>(() =>
-    loadStored('tc_daily_checkins_v1', INITIAL_DAILY_CHECKINS)
-  );
-  const [userSettings, setUserSettings] = useState<UserSettings>(() =>
-    loadStored('tc_user_settings_v1', INITIAL_USER_SETTINGS)
-  );
+  const [incidents, setIncidents] = useState<DbIncident[]>([]);
+  const [checklistItems, setChecklistItems] = useState<DbIncidentChecklistItem[]>([]);
+  const [evidenceFiles, setEvidenceFiles] = useState<DbEvidenceRow[]>([]);
+  const [dailyCheckins, setDailyCheckins] = useState<DailyCheckin[]>([]);
+  const [userSettings, setUserSettings] = useState<UserSettings>(() => ({
+    ...DEFAULT_USER_SETTINGS,
+  }));
   const [creditCards, setCreditCards] = useState<CreditCard[]>(() =>
     loadStored('tc_credit_cards_v1', INITIAL_CREDIT_CARDS)
   );
@@ -125,13 +181,136 @@ export default function App() {
   const [pendingChatPrompt, setPendingChatPrompt] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  useEffect(() => {
+  const [policyCatalog, setPolicyCatalog] = useState<PolicyCatalogData | null>(null);
+  const [policyCatalogLoading, setPolicyCatalogLoading] = useState<boolean>(true);
+  const [policyCatalogError, setPolicyCatalogError] = useState<string | null>(null);
+
+  const loadTripData = useCallback(async () => {
+    setTripLoading(true);
+    setTripError(null);
     try {
-      localStorage.setItem('tc_companions_v1', JSON.stringify(companions));
-    } catch {
-      // Ignore storage quota errors
+      const { trip: nextTrip, flights: nextFlights } = await fetchUpcomingTripWithFlights();
+      setTrip(nextTrip);
+      setFlights(nextFlights);
+    } catch (err) {
+      setTrip(null);
+      setFlights([]);
+      setTripError(err instanceof Error ? err.message : '無法讀取旅程資料，請稍後再試。');
+    } finally {
+      setTripLoading(false);
     }
-  }, [companions]);
+  }, []);
+
+  useEffect(() => {
+    if (authUser) {
+      void loadTripData();
+    } else {
+      setTrip(null);
+      setFlights([]);
+      setTripError(null);
+      setTripLoading(false);
+    }
+  }, [authUser, loadTripData]);
+
+  const loadPolicyCatalog = useCallback(async () => {
+    setPolicyCatalogLoading(true);
+    setPolicyCatalogError(null);
+    try {
+      const data = await fetchPolicyCatalog();
+      setPolicyCatalog(data);
+    } catch (err) {
+      setPolicyCatalog(null);
+      setPolicyCatalogError(
+        err instanceof Error ? err.message : '讀取保單資料失敗，請稍後再試。'
+      );
+    } finally {
+      setPolicyCatalogLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPolicyCatalog();
+  }, [loadPolicyCatalog]);
+
+  useEffect(() => {
+    if (!authUser) {
+      setUserSettings({ ...DEFAULT_USER_SETTINGS });
+      return;
+    }
+    let cancelled = false;
+    fetchUserSettings()
+      .then((loaded) => {
+        if (!cancelled) {
+          setUserSettings(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 user_settings 失敗：', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
+
+  useEffect(() => {
+    if (!authUser || !trip) {
+      setDailyCheckins([]);
+      return;
+    }
+    let cancelled = false;
+    fetchDailyCheckins(trip.id)
+      .then((loaded) => {
+        if (!cancelled) {
+          setDailyCheckins(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 daily_checkins 失敗：', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, trip]);
+
+  useEffect(() => {
+    if (!authUser || !trip) {
+      setCompanions([]);
+      return;
+    }
+    let cancelled = false;
+    fetchTripCompanions(trip.id)
+      .then((loaded) => {
+        if (!cancelled) {
+          setCompanions(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 trip_members 失敗：', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, trip]);
+
+  useEffect(() => {
+    if (!authUser) {
+      setUserPolicies([]);
+      return;
+    }
+    let cancelled = false;
+    fetchUserPolicies()
+      .then((loaded) => {
+        if (!cancelled) {
+          setUserPolicies(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 user_policies 失敗：', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
 
   useEffect(() => {
     try {
@@ -150,36 +329,34 @@ export default function App() {
   }, [chatMessages]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('tc_evidence_v2', JSON.stringify(evidenceFiles));
-    } catch {
-      // Ignore storage quota errors
+    if (!authUser) {
+      setIncidents([]);
+      setChecklistItems([]);
+      setEvidenceFiles([]);
+      return;
     }
-  }, [evidenceFiles]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('tc_checked_docs_v1', JSON.stringify(checkedDocIds));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [checkedDocIds]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('tc_daily_checkins_v1', JSON.stringify(dailyCheckins));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [dailyCheckins]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('tc_user_settings_v1', JSON.stringify(userSettings));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [userSettings]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const loadedIncidents = await fetchIncidents();
+        if (cancelled) return;
+        setIncidents(loadedIncidents);
+        const ids = loadedIncidents.map((i) => i.id);
+        const [loadedChecklist, loadedEvidence] = await Promise.all([
+          fetchChecklistsByIncidents(ids),
+          fetchEvidenceByIncidents(ids),
+        ]);
+        if (cancelled) return;
+        setChecklistItems(loadedChecklist);
+        setEvidenceFiles(loadedEvidence);
+      } catch (err) {
+        console.warn('讀取 incidents / evidence 失敗：', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
 
   useEffect(() => {
     try {
@@ -192,6 +369,40 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
   }, []);
+
+  const handleCreateTrip = useCallback(
+    async (input: CreateTripInput) => {
+      const created = await createTrip(input);
+      setTrip(created);
+      setFlights([]);
+      showToast(`已新增 ${created.destination} 旅程`);
+    },
+    [showToast]
+  );
+
+  const handleCreateFlight = useCallback(
+    async (input: CreateFlightInput) => {
+      const created = await createFlight(input);
+      setFlights((prev) =>
+        [...prev, created].sort((a, b) =>
+          `${a.flightDate} ${a.scheduledDeparture}`.localeCompare(
+            `${b.flightDate} ${b.scheduledDeparture}`
+          )
+        )
+      );
+      showToast(`已新增航班 ${created.flightCode}`);
+    },
+    [showToast]
+  );
+
+  const handleUpdateFlightStatus = useCallback(
+    async (flightId: string, status: FlightStatus) => {
+      const updated = await updateFlightStatus(flightId, status);
+      setFlights((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+      showToast(`已將 ${updated.flightCode} 狀態更新為「${updated.status}」`);
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -282,28 +493,66 @@ export default function App() {
         avatarId: data.avatarId,
       });
       setAuthUser(updated);
-      setUserSettings((prev) => ({
-        ...prev,
+      const nextSettings: UserSettings = {
+        ...userSettings,
         medicalRecordConsent: data.medicalRecordConsent,
         consentUpdatedAt: now,
-      }));
+      };
+      const savedSettings = await updateUserSettings(nextSettings);
+      setUserSettings(savedSettings);
       setShowOnboarding(false);
       showToast(`設定完成，歡迎 ${updated.nickname}！`);
       const pending = pendingActionRef.current;
       pendingActionRef.current = null;
       if (pending) pending();
     },
+    [showToast, userSettings]
+  );
+
+  const handleUpdateProfile = useCallback(
+    async (nickname: string, avatarId: string, phone?: string) => {
+      const updated = await updateCurrentUser({ nickname, avatarId, phone });
+      setAuthUser(updated);
+      if (trip) {
+        try {
+          const refreshed = await fetchTripCompanions(trip.id);
+          setCompanions(refreshed);
+        } catch {
+          // Ignore refresh error
+        }
+      }
+    },
+    [trip]
+  );
+
+  const handleCreateUserPolicy = useCallback(
+    async (input: CreateUserPolicyInput) => {
+      const created = await createUserPolicy(input);
+      setUserPolicies((prev) => [created, ...prev]);
+      showToast(`已新增保單 ${created.policyNumber}`);
+    },
     [showToast]
   );
 
-  const handleUpdateProfile = useCallback(async (nickname: string, avatarId: string) => {
-    const updated = await updateCurrentUser({ nickname, avatarId });
-    setAuthUser(updated);
-  }, []);
+  const handleJoinTripByCode = useCallback(
+    async (code: string) => {
+      await joinTripByCode(code);
+      await loadTripData();
+      showToast('已加入旅程！');
+    },
+    [loadTripData, showToast]
+  );
 
   const handleSignOut = useCallback(async () => {
     await authSignOut();
     setAuthUser(null);
+    setUserSettings({ ...DEFAULT_USER_SETTINGS });
+    setDailyCheckins([]);
+    setCompanions([]);
+    setUserPolicies([]);
+    setIncidents([]);
+    setChecklistItems([]);
+    setEvidenceFiles([]);
     setShowOnboarding(false);
     pendingActionRef.current = null;
     performNavigate('home');
@@ -315,29 +564,19 @@ export default function App() {
     setAuthUser(null);
     setShowOnboarding(false);
     pendingActionRef.current = null;
-    setCompanions(INITIAL_COMPANIONS);
+    setCompanions([]);
+    setUserPolicies([]);
+    setIncidents([]);
+    setChecklistItems([]);
+    setEvidenceFiles([]);
     setSelectedPolicyIds(['cathay-a', 'fubon-b']);
     setChatMessages(INITIAL_CHAT_MESSAGES);
-    setEvidenceFiles(INITIAL_EVIDENCE_FILES);
-    setCheckedDocIds(INITIAL_CHECKED_DOC_IDS);
-    setDailyCheckins(INITIAL_DAILY_CHECKINS);
-    setUserSettings(INITIAL_USER_SETTINGS);
+    setDailyCheckins([]);
+    setUserSettings({ ...DEFAULT_USER_SETTINGS });
     setCreditCards(INITIAL_CREDIT_CARDS);
     performNavigate('home');
     showToast('已刪除所有個人資料並登出');
   }, [performNavigate, showToast]);
-
-  const handleAddCompanion = (name: string, phone: string) => {
-    const newComp: Companion = {
-      id: `c-${Date.now()}`,
-      name,
-      role: '同行旅伴',
-      phone,
-      avatarUrl: '',
-      initials: name.slice(0, 1),
-    };
-    setCompanions((prev) => [...prev, newComp]);
-  };
 
   const handleTogglePolicy = (id: string) => {
     setSelectedPolicyIds((prev) =>
@@ -354,28 +593,104 @@ export default function App() {
     handleNavigate('ai-chat');
   };
 
-  const handleAddEvidence = (file: EvidenceFile) => {
-    setEvidenceFiles((prev) => [...prev, file]);
-  };
+  const handleCreateIncident = useCallback(
+    async (input: CreateIncidentInput) => {
+      const { incident, checklist } = await createIncident(input);
+      setIncidents((prev) => [incident, ...prev]);
+      if (checklist.length > 0) {
+        setChecklistItems((prev) => [...prev, ...checklist]);
+      }
+      showToast(`已新增事故「${incident.item}」`);
+      return incident;
+    },
+    [showToast]
+  );
 
-  const handleToggleDoc = (docId: string) => {
-    setCheckedDocIds((prev) => ({
-      ...prev,
-      [docId]: !prev[docId],
-    }));
-  };
+  const handleUpdateIncidentStatus = useCallback(
+    async (incidentId: string, status: ClaimStatus) => {
+      const updated = await updateIncidentStatus(incidentId, status);
+      setIncidents((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+      showToast(`已將理賠狀態更新為「${updated.status}」`);
+    },
+    [showToast]
+  );
 
-  const handleAddCheckin = (checkin: Omit<DailyCheckin, 'id'>) => {
-    const newRecord: DailyCheckin = {
-      ...checkin,
-      id: `dc-${Date.now()}`,
-    };
-    setDailyCheckins((prev) => [newRecord, ...prev]);
-  };
+  const handleToggleChecklistItem = useCallback(
+    async (checklistId: string, done: boolean) => {
+      const updated = await toggleChecklistItem(checklistId, done);
+      setChecklistItems((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    },
+    []
+  );
 
-  const handleUpdateSettings = (next: UserSettings) => {
-    setUserSettings(next);
-  };
+  const handleUploadEvidence = useCallback(
+    async (params: {
+      file: File;
+      incidentId: string;
+      docType: string;
+      checklistId?: string;
+    }) => {
+      const { evidence, updatedChecklist } = await uploadEvidenceFile(params);
+      setEvidenceFiles((prev) => [evidence, ...prev]);
+      if (updatedChecklist) {
+        setChecklistItems((prev) =>
+          prev.map((item) => (item.id === updatedChecklist.id ? updatedChecklist : item))
+        );
+      }
+      showToast('已上傳照片至證據收納夾！');
+    },
+    [showToast]
+  );
+
+  const handleAddCheckin = useCallback(
+    async (checkin: Omit<DailyCheckin, 'id'>) => {
+      if (!checkin.tripId) {
+        showToast('請先新增一趟旅程再進行每日關懷回報');
+        throw new Error('請先新增旅程');
+      }
+      if (checkin.status === 'unwell' && !userSettings.medicalRecordConsent) {
+        showToast('請先至設定開啟「同意記錄就醫狀況」後再回報身體不適');
+        throw new Error('尚未同意記錄就醫狀況');
+      }
+      try {
+        const { checkin: saved, updated } = await saveDailyCheckin(checkin);
+        setDailyCheckins((prev) => {
+          const rest = prev.filter((item) => item.id !== saved.id);
+          return [saved, ...rest].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
+        });
+        showToast(
+          saved.status === 'need_help'
+            ? '已送出求助回報，建議立即前往 SOS 緊急救援'
+            : updated
+            ? '已更新今日平安關懷回報'
+            : '已完成每日平安關懷回報'
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '送出回報失敗，請稍後再試';
+        showToast(message);
+        throw err;
+      }
+    },
+    [showToast, userSettings.medicalRecordConsent]
+  );
+
+  const handleUpdateSettings = useCallback(
+    async (next: UserSettings) => {
+      const previous = userSettings;
+      setUserSettings(next);
+      if (!authUser) return;
+      try {
+        const saved = await updateUserSettings(next);
+        setUserSettings(saved);
+      } catch (err) {
+        setUserSettings(previous);
+        showToast(err instanceof Error ? err.message : '更新設定失敗，請稍後再試');
+      }
+    },
+    [authUser, showToast, userSettings]
+  );
 
   const handleToggleCreditCard = (cardId: string) => {
     setCreditCards((prev) =>
@@ -401,11 +716,19 @@ export default function App() {
       <div className={screen === 'home' ? '' : 'hidden'}>
         <HomeView
           trip={trip}
+          flights={flights}
           primaryFlight={primaryFlight}
+          tripLoading={tripLoading}
+          tripError={tripError}
+          isAuthenticated={isAuthenticated}
+          onRetryTrip={() => void loadTripData()}
+          onCreateTrip={handleCreateTrip}
+          onCreateFlight={handleCreateFlight}
+          onUpdateFlightStatus={handleUpdateFlightStatus}
+          onJoinTripByCode={handleJoinTripByCode}
           userPolicy={userPolicy}
           dailyCheckins={dailyCheckins}
           companions={companions}
-          onAddCompanion={handleAddCompanion}
           coverageItems={COVERAGE_ITEMS}
           onNavigate={handleNavigate}
           requireAuth={requireAuth}
@@ -415,8 +738,10 @@ export default function App() {
 
       <div className={screen === 'compare' ? '' : 'hidden'}>
         <CompareView
-          policies={POLICY_PLANS}
-          claimReviews={INITIAL_CLAIM_REVIEWS}
+          catalog={policyCatalog}
+          loading={policyCatalogLoading}
+          error={policyCatalogError}
+          onRetry={() => void loadPolicyCatalog()}
           selectedIds={selectedPolicyIds}
           onTogglePolicy={handleTogglePolicy}
           onNavigate={handleNavigate}
@@ -427,8 +752,10 @@ export default function App() {
       <div className={screen === 'coverage' ? '' : 'hidden'}>
         <CoverageView
           trip={trip}
-          userPolicy={userPolicy}
-          coverageItems={COVERAGE_ITEMS}
+          catalog={policyCatalog}
+          loading={policyCatalogLoading}
+          error={policyCatalogError}
+          onRetry={() => void loadPolicyCatalog()}
           isAuthenticated={isAuthenticated}
           onRequestLogin={(reason) => openLoginSheet(reason)}
           onOpenClaimPrep={handleOpenClaimPrep}
@@ -439,6 +766,9 @@ export default function App() {
       <div className={screen === 'ai-chat' ? '' : 'hidden'}>
         <AiChatView
           messages={chatMessages}
+          selectedProductIds={(policyCatalog?.policies ?? [])
+            .map((p) => p.tii_product_id)
+            .filter((id) => selectedPolicyIds.includes(id))}
           onAddMessage={handleAddChatMessage}
           onNavigate={handleNavigate}
           pendingPrompt={pendingChatPrompt}
@@ -449,13 +779,19 @@ export default function App() {
       <div className={screen === 'claims' ? '' : 'hidden'}>
         <ClaimsView
           trip={trip}
+          flights={flights}
           primaryFlight={primaryFlight}
           userPolicy={userPolicy}
-          claimEvents={INITIAL_CLAIM_EVENTS}
+          userPolicies={userPolicies}
+          policyCatalog={policyCatalog}
+          incidents={incidents}
+          checklistItems={checklistItems}
           evidenceFiles={evidenceFiles}
           isAuthenticated={isAuthenticated}
           onRequestLogin={(reason) => openLoginSheet(reason)}
-          onAddEvidence={handleAddEvidence}
+          onCreateIncident={handleCreateIncident}
+          onUpdateIncidentStatus={handleUpdateIncidentStatus}
+          onUploadEvidence={handleUploadEvidence}
           onNavigate={handleNavigate}
           onShowToast={showToast}
         />
@@ -478,11 +814,11 @@ export default function App() {
 
       {screen === 'claim-prep' && (
         <ClaimPrepView
-          coverageItems={COVERAGE_ITEMS}
-          selectedCategory={claimPrepCategory}
-          checkedDocIds={checkedDocIds}
-          onToggleDoc={handleToggleDoc}
-          onAddEvidence={handleAddEvidence}
+          incidents={incidents}
+          checklistItems={checklistItems}
+          evidenceFiles={evidenceFiles}
+          onToggleChecklistItem={handleToggleChecklistItem}
+          onUploadEvidence={handleUploadEvidence}
           onNavigate={handleNavigate}
           onShowToast={showToast}
         />
@@ -506,6 +842,9 @@ export default function App() {
           authUser={authUser}
           trip={trip}
           userPolicy={userPolicy}
+          userPolicies={userPolicies}
+          policyCatalog={policyCatalog}
+          onCreateUserPolicy={handleCreateUserPolicy}
           creditCards={creditCards}
           settings={userSettings}
           onUpdateSettings={handleUpdateSettings}
@@ -544,11 +883,110 @@ export default function App() {
       />
 
       {/* First-Time Onboarding Flow */}
-      {authUser && showOnboarding && (
+      {authUser && showOnboarding && !showPasswordRecovery && (
         <OnboardingFlow
           user={authUser}
           onComplete={handleOnboardingComplete}
         />
+      )}
+
+      {/* Password Recovery Modal */}
+      {showPasswordRecovery && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="設定新密碼"
+          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setRecoveryError(null);
+              if (newPassword.length < 6) {
+                setRecoveryError('密碼太短，至少需要 6 碼');
+                return;
+              }
+              if (newPassword !== confirmNewPassword) {
+                setRecoveryError('兩次輸入的密碼不一致');
+                return;
+              }
+              setSavingRecovery(true);
+              void updatePassword(newPassword)
+                .then(() => {
+                  setShowPasswordRecovery(false);
+                  setNewPassword('');
+                  setConfirmNewPassword('');
+                  if (window.location.pathname === '/reset-password') {
+                    window.history.replaceState(null, '', '/');
+                  }
+                  showToast('已更新密碼，請使用新密碼登入');
+                })
+                .catch((err) => {
+                  setRecoveryError(
+                    err instanceof Error ? err.message : '更新密碼失敗，請稍後再試'
+                  );
+                })
+                .finally(() => {
+                  setSavingRecovery(false);
+                });
+            }}
+            className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-[18px] font-bold text-on-surface">
+                設定新密碼
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowPasswordRecovery(false)}
+                aria-label="關閉"
+                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+              >
+                <Icon name="close" className="text-[20px]" />
+              </button>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                新密碼（至少 6 碼）
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder="請輸入新密碼"
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                確認新密碼
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder="請再次輸入新密碼"
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+              />
+            </div>
+            {recoveryError && (
+              <p className="text-[12px] text-emergency font-medium">{recoveryError}</p>
+            )}
+            <button
+              type="submit"
+              disabled={savingRecovery}
+              className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 disabled:opacity-60"
+            >
+              {savingRecovery ? '更新中…' : '確認更新密碼'}
+            </button>
+          </form>
+        </div>
       )}
 
       {/* Toast Feedback */}
