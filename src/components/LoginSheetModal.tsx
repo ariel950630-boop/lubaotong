@@ -369,6 +369,20 @@ export const LoginSheetModal: React.FC<LoginSheetModalProps> = ({
         <p className="font-body text-[11px] text-on-surface-variant text-center leading-relaxed">
           不需登入也可直接使用比價、推薦、AI 問答、多語溝通卡與通用 SOS 救援資訊。
         </p>
+        <p className="font-body text-[11px] text-on-surface-variant text-center">
+          登入即表示你同意本 App 的
+          <a
+            href="/privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              window.history.pushState(null, '', '/privacy');
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            }}
+            className="text-primary underline hover:opacity-80 ml-0.5"
+          >
+            隱私權政策
+          </a>
+        </p>
       </div>
     </div>
   );

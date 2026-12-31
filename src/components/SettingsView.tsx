@@ -650,6 +650,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </section>
           </div>
         </div>
+
+        <div className="pt-2 pb-4 flex justify-center">
+          <a
+            href="/privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              window.history.pushState(null, '', '/privacy');
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            }}
+            className="font-label text-[13px] text-on-surface-variant hover:text-primary underline"
+          >
+            隱私權政策
+          </a>
+        </div>
       </main>
 
       {/* Edit Profile Modal */}

@@ -10,6 +10,7 @@ import { LoginSheetModal } from './components/LoginSheetModal';
 import { LuggageCheckView } from './components/LuggageCheckView';
 import { NavShell } from './components/NavShell';
 import { OnboardingFlow } from './components/OnboardingFlow';
+import { PrivacyPolicyView } from './components/PrivacyPolicyView';
 import { RecommendationsView } from './components/RecommendationsView';
 import { SettingsView } from './components/SettingsView';
 import { SosEmergencyView } from './components/SosEmergencyView';
@@ -103,6 +104,24 @@ const AUTH_REQUIRED_REASONS: Partial<Record<AppScreen, string>> = {
 let splashCompletedOnce = false;
 
 export default function App() {
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPathname(window.location.pathname);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigateToPath = useCallback((nextPath: string) => {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+      setPathname(nextPath);
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, []);
+
   const [showSplash, setShowSplash] = useState<boolean>(() => !splashCompletedOnce);
   const [screen, setScreen] = useState<AppScreen>('home');
   const [previousScreen, setPreviousScreen] = useState<AppScreen>('home');
@@ -703,6 +722,10 @@ export default function App() {
 
   const showBottomNav = PRIMARY_TAB_SCREENS.includes(screen);
   const isAuthenticated = Boolean(authUser);
+
+  if (pathname === '/privacy') {
+    return <PrivacyPolicyView onBack={() => navigateToPath('/')} />;
+  }
 
   return (
     <NavShell
