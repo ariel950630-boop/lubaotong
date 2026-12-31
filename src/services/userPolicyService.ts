@@ -8,7 +8,6 @@ interface DbUserPolicyRow {
   tii_product_id: string | null;
   plan_id: string | null;
   policy_no: string | null;
-  purchased_at: string | null;
   start_at: string | null;
   end_at: string | null;
 }
@@ -26,7 +25,7 @@ interface DbCompanyMetaRow {
 }
 
 const USER_POLICY_COLUMNS =
-  'id, user_id, trip_id, tii_product_id, plan_id, policy_no, purchased_at, start_at, end_at';
+  'id, user_id, trip_id, tii_product_id, plan_id, policy_no, start_at, end_at';
 
 function toDateOnly(value: string | null | undefined): string {
   if (!value) return '';
@@ -84,6 +83,7 @@ async function hydrateUserPolicies(rows: DbUserPolicyRow[]): Promise<UserPolicy[
     return {
       id: row.id,
       tripId: row.trip_id ?? '',
+      tiiProductId: row.tii_product_id ?? undefined,
       planId: row.plan_id ?? row.tii_product_id ?? '',
       policyNumber: row.policy_no ?? '',
       insurerCode: policy?.company_code ?? '',
@@ -147,8 +147,7 @@ export async function createUserPolicy(input: CreateUserPolicyInput): Promise<Us
       user_id: session.user.id,
       trip_id: input.tripId,
       tii_product_id: input.tiiProductId,
-      policy_no: input.policyNo.trim(),
-      purchased_at: input.purchasedAt || null,
+      policy_no: input.policyNo?.trim() || null,
       start_at: input.startAt || null,
       end_at: input.endAt || null,
     })
@@ -161,4 +160,39 @@ export async function createUserPolicy(input: CreateUserPolicyInput): Promise<Us
 
   const [hydrated] = await hydrateUserPolicies([data as DbUserPolicyRow]);
   return hydrated;
+}
+
+export async function updateUserPolicy(
+  userPolicyId: string,
+  input: CreateUserPolicyInput
+): Promise<UserPolicy> {
+  const { data, error } = await supabase
+    .from('user_policies')
+    .update({
+      tii_product_id: input.tiiProductId,
+      policy_no: input.policyNo?.trim() || null,
+      start_at: input.startAt || null,
+      end_at: input.endAt || null,
+    })
+    .eq('id', userPolicyId)
+    .select(USER_POLICY_COLUMNS)
+    .single();
+
+  if (error) {
+    throw new Error(`更新保單失敗：${error.message}`);
+  }
+
+  const [hydrated] = await hydrateUserPolicies([data as DbUserPolicyRow]);
+  return hydrated;
+}
+
+export async function deleteUserPolicy(userPolicyId: string): Promise<void> {
+  const { error } = await supabase
+    .from('user_policies')
+    .delete()
+    .eq('id', userPolicyId);
+
+  if (error) {
+    throw new Error(`刪除保單失敗：${error.message}`);
+  }
 }

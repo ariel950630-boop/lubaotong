@@ -3,11 +3,13 @@ import { formatTripDatesRange, INITIAL_NOTIFICATIONS } from '../data/travelData'
 import {
   COVERAGE_CATEGORY_LABELS,
   type AppScreen,
+  type AuthUser,
   type Companion,
   type CoverageItem,
   type CreateFlightInput,
   type CreateTripInput,
   type DailyCheckin,
+  type DbEmergencyContact,
   type Flight,
   type FlightStatus,
   type Trip,
@@ -31,7 +33,9 @@ interface HomeViewProps {
   onCreateFlight: (input: CreateFlightInput) => Promise<void>;
   onUpdateFlightStatus: (flightId: string, status: FlightStatus) => Promise<void>;
   onJoinTripByCode: (code: string) => Promise<void>;
+  authUser: AuthUser | null;
   userPolicy: UserPolicy | null;
+  emergencyContacts: DbEmergencyContact[];
   dailyCheckins: DailyCheckin[];
   companions: Companion[];
   coverageItems: CoverageItem[];
@@ -52,7 +56,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onCreateFlight,
   onUpdateFlightStatus,
   onJoinTripByCode,
+  authUser,
   userPolicy,
+  emergencyContacts,
   dailyCheckins,
   companions,
   coverageItems,
@@ -207,27 +213,69 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const tripDates = trip ? formatTripDatesRange(trip) : '';
   const latestCheckin = dailyCheckins[0];
 
-  const handleDownloadOfflineCard = () => {
-    const content = [
-      '=== 旅保通 TravelCare 離線緊急救助卡 ===',
-      `目的地：${trip ? `${trip.destination} (${tripDates})` : '尚未設定旅程'}`,
-      `時區：${trip?.timezone || '—'}`,
-      `航班：${primaryFlight ? `${primaryFlight.flightCode} (${primaryFlight.status})` : '尚未新增航班'}`,
-      `保單號碼：${userPolicy?.policyNumber || '尚未新增'}`,
-      `保險公司：${userPolicy?.insurerDisplay || '尚未新增'}`,
-      `24小時海外急難救助：${userPolicy?.emergencyHotline || '—'}`,
-      `駐日代表處急難專線：+81 80-1009-7179`,
-      `推薦醫院：日本赤十字社醫療中心 (+81 3-3400-1311)`,
-    ].join('\n');
+  const buildOfflineCardText = () => {
+    const holderName = authUser?.nickname?.trim() || authUser?.email || '未填寫';
+    const companyName = userPolicy?.insurerDisplay || userPolicy?.insurerName || '未填寫';
+    const policyNo = userPolicy?.policyNumber || '未填寫';
+    const hotline = userPolicy?.emergencyHotline || '未填寫';
+    const contactsLines =
+      emergencyContacts.length > 0
+        ? emergencyContacts.map(
+            (c) => `  - ${c.name}${c.relation ? `（${c.relation}）` : ''}：${c.phone}`
+          )
+        : ['  未填寫'];
 
+    return [
+      '=== 旅保通 TravelCare 離線緊急救助卡 ===',
+      `姓名：${holderName}`,
+      `目的地：${trip ? `${trip.destination} (${tripDates})` : '未填寫'}`,
+      `保單公司：${companyName}`,
+      `保單號碼：${policyNo}`,
+      `24 小時救援電話：${hotline}`,
+      '緊急聯絡人：',
+      ...contactsLines,
+    ].join('\n');
+  };
+
+  const triggerDownloadOfflineCard = (content: string) => {
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `TravelCare_離線緊急救助卡_${userPolicy?.policyNumber || '未登錄保單'}.txt`;
+    a.download = `TravelCare_離線緊急救助卡_${userPolicy?.policyNumber || '未填寫'}.txt`;
     a.click();
     URL.revokeObjectURL(url);
-    onShowToast('已下載離線緊急救助卡，無網路時也可查看');
+    onShowToast('已下載到手機的『下載』資料夾。iPhone 請到『檔案』App →『下載項目』查看');
+  };
+
+  const handleDownloadOfflineCard = () => {
+    triggerDownloadOfflineCard(buildOfflineCardText());
+  };
+
+  const handleShareOfflineCard = async () => {
+    const content = buildOfflineCardText();
+    const filename = `TravelCare_離線緊急救助卡_${userPolicy?.policyNumber || '未填寫'}.txt`;
+    const file = new File([content], filename, { type: 'text/plain;charset=utf-8' });
+
+    if (
+      typeof navigator.share === 'function' &&
+      (!navigator.canShare || navigator.canShare({ files: [file] }))
+    ) {
+      try {
+        await navigator.share({
+          title: '旅保通離線緊急救助卡',
+          files: [file],
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+        // Fallback to download if file sharing is rejected/unsupported
+      }
+    }
+
+    triggerDownloadOfflineCard(content);
   };
 
   return (
@@ -478,7 +526,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="grid grid-cols-1 gap-3">
               <button
                 type="button"
-                onClick={() => onNavigate('compare')}
+                onClick={() =>
+                  requireAuth('登入後即可查看與管理你的信用卡旅遊保障。', () =>
+                    onNavigate('credit-cards')
+                  )
+                }
                 className="w-full text-left bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex items-center justify-between gap-3 hover:border-secondary transition-colors duration-150 min-h-[68px]"
               >
                 <div className="flex items-center gap-3">
@@ -774,72 +826,120 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* Offline Emergency Card Modal */}
+      {/* Full-Screen Emergency Rescue Card */}
       {showOfflineCardModal && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="離線緊急救助卡"
-          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          aria-label="緊急救助卡"
+          className="fixed inset-0 z-50 bg-page-bg overflow-y-auto flex flex-col justify-between p-4 sm:p-8"
         >
-          <div className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]">
-            <div className="flex items-center justify-between">
-              <h2 className="font-headline text-[18px] font-bold text-on-surface">
-                離線緊急救助卡
-              </h2>
+          <div className="max-w-xl w-full mx-auto flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <span className="font-label text-[12px] font-semibold text-emergency">
+                  旅保通 TravelCare
+                </span>
+                <h2 className="font-headline text-[24px] font-bold text-on-surface">
+                  緊急救助卡
+                </h2>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowOfflineCardModal(false)}
-                aria-label="關閉視窗"
-                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+                aria-label="關閉緊急救助卡"
+                className="w-11 h-11 rounded-full bg-surface border border-outline-variant hover:bg-surface-container flex items-center justify-center text-on-surface"
               >
-                <Icon name="close" className="text-[20px]" />
+                <Icon name="close" className="text-[22px]" />
               </button>
             </div>
-            <div className="rounded-lg bg-primary-container/60 border border-outline-variant p-4 flex flex-col gap-2.5 text-[13px]">
-              <div className="flex justify-between">
-                <span className="text-on-surface-variant">保單號碼</span>
-                <span className="font-mono font-medium text-on-surface tabular-nums">
-                  {userPolicy?.policyNumber || '尚未新增保單'}
+
+            <div className="rounded-lg bg-surface border border-outline-variant shadow-[0_2px_8px_rgba(31,45,34,0.06)] p-5 sm:p-6 flex flex-col gap-5">
+              <div className="flex flex-col gap-1">
+                <span className="font-label text-[12px] text-on-surface-variant">姓名</span>
+                <span className="font-headline text-[22px] font-bold text-on-surface">
+                  {authUser?.nickname?.trim() || authUser?.email || '未填寫'}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-on-surface-variant">保險公司</span>
-                <span className="font-semibold text-on-surface">
-                  {userPolicy?.insurerDisplay || '—'}
+
+              <div className="flex flex-col gap-1 pt-4 border-t border-outline-variant">
+                <span className="font-label text-[12px] text-on-surface-variant">保單公司</span>
+                <span className="font-title text-[19px] font-semibold text-on-surface">
+                  {userPolicy?.insurerDisplay || userPolicy?.insurerName || '未填寫'}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-on-surface-variant">24H 急難救助</span>
-                <span className="font-mono font-medium text-emergency tabular-nums">
-                  {userPolicy?.emergencyHotline || '—'}
+
+              <div className="flex flex-col gap-1 pt-4 border-t border-outline-variant">
+                <span className="font-label text-[12px] text-on-surface-variant">保單號碼</span>
+                <span className="font-mono text-[22px] font-bold text-primary tabular-nums break-all">
+                  {userPolicy?.policyNumber || '未填寫'}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-on-surface-variant">駐日代表處急難</span>
-                <span className="font-mono font-medium text-on-surface tabular-nums">
-                  +81 80-1009-7179
+
+              <div className="flex flex-col gap-1 pt-4 border-t border-outline-variant">
+                <span className="font-label text-[12px] text-on-surface-variant">
+                  24 小時救援電話
                 </span>
+                {userPolicy?.emergencyHotline ? (
+                  <a
+                    href={`tel:${userPolicy.emergencyHotline.replace(/\s+/g, '')}`}
+                    className="font-mono text-[22px] font-bold text-emergency tabular-nums hover:underline"
+                  >
+                    {userPolicy.emergencyHotline}
+                  </a>
+                ) : (
+                  <span className="font-title text-[18px] font-semibold text-on-surface-variant">
+                    未填寫
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2 pt-4 border-t border-outline-variant">
+                <span className="font-label text-[12px] text-on-surface-variant">緊急聯絡人</span>
+                {emergencyContacts.length > 0 ? (
+                  <ul className="flex flex-col gap-2">
+                    {emergencyContacts.map((c) => (
+                      <li
+                        key={c.id}
+                        className="flex items-center justify-between gap-2 bg-surface-container-low rounded-md px-3.5 py-2.5"
+                      >
+                        <span className="font-title text-[16px] font-semibold text-on-surface">
+                          {c.name}
+                          {c.relation ? `（${c.relation}）` : ''}
+                        </span>
+                        <a
+                          href={`tel:${c.phone.replace(/\s+/g, '')}`}
+                          className="font-mono text-[16px] font-semibold text-primary tabular-nums hover:underline"
+                        >
+                          {c.phone}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="font-title text-[18px] font-semibold text-on-surface-variant">
+                    未填寫
+                  </span>
+                )}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+
+            <div className="grid grid-cols-2 gap-3 pb-4">
               <button
                 type="button"
-                onClick={() => {
-                  setShowOfflineCardModal(false);
-                  onNavigate('sos');
-                }}
-                className="flex-1 py-2.5 px-3 rounded-md bg-surface-container text-on-surface font-label text-[13px] font-semibold hover:bg-surface-container-high transition-colors"
+                onClick={() => void handleShareOfflineCard()}
+                className="py-3.5 px-4 min-h-[48px] rounded-lg bg-primary text-on-primary font-label text-[15px] font-semibold hover:opacity-95 transition-opacity inline-flex items-center justify-center gap-2"
               >
-                開啟 SOS 救援頁
+                <Icon name="ios_share" className="text-[20px]" aria-hidden="true" />
+                <span>分享／儲存</span>
               </button>
               <button
                 type="button"
                 onClick={handleDownloadOfflineCard}
-                className="flex-1 py-2.5 px-3 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold hover:opacity-95 transition-opacity inline-flex items-center justify-center gap-1.5"
+                className="py-3.5 px-4 min-h-[48px] rounded-lg bg-surface border border-outline-variant text-on-surface font-label text-[15px] font-semibold hover:bg-surface-container transition-colors inline-flex items-center justify-center gap-2"
               >
-                <Icon name="download" className="text-[18px]" />
-                <span>下載救助卡</span>
+                <Icon name="download" className="text-[20px]" aria-hidden="true" />
+                <span>下載</span>
               </button>
             </div>
           </div>

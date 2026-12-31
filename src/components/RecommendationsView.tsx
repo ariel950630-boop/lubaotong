@@ -24,6 +24,12 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
   onShowToast,
 }) => {
   const [criteria, setCriteria] = useState<RecommendationCriteria>(DEFAULT_RECOMMENDATION_CRITERIA);
+  const [daysInput, setDaysInput] = useState<string>(String(DEFAULT_RECOMMENDATION_CRITERIA.days));
+  const [budgetInput, setBudgetInput] = useState<string>(
+    String(DEFAULT_RECOMMENDATION_CRITERIA.budget)
+  );
+  const [daysError, setDaysError] = useState<string | null>(null);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [editingCriteria, setEditingCriteria] = useState(false);
   const [loadingAi, setLoadingAi] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -35,13 +41,37 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
 
   const handleRunRecommendation = async (e: React.FormEvent) => {
     e.preventDefault();
+    setDaysError(null);
+    setBudgetError(null);
+
+    const parsedDays = Number(daysInput.trim());
+    const parsedBudget = Number(budgetInput.trim());
+    let hasError = false;
+
+    if (!daysInput.trim() || !Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 180) {
+      setDaysError('請輸入 1～180 的整數天數');
+      hasError = true;
+    }
+    if (!budgetInput.trim() || Number.isNaN(parsedBudget) || parsedBudget <= 0) {
+      setBudgetError('請輸入大於 0 的預算金額');
+      hasError = true;
+    }
+    if (hasError) return;
+
+    const nextCriteria: RecommendationCriteria = {
+      ...criteria,
+      days: parsedDays,
+      budget: parsedBudget,
+    };
+    setCriteria(nextCriteria);
+
     setLoadingAi(true);
     setAiError(null);
     try {
       const response = await fetch('/api/recommend', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(criteria),
+        body: JSON.stringify(nextCriteria),
       });
       const data = (await response.json()) as {
         error?: string;
@@ -148,29 +178,34 @@ export const RecommendationsView: React.FC<RecommendationsViewProps> = ({
                   <div className="flex flex-col gap-1">
                     <label className="text-[12px] text-on-surface-variant">天數</label>
                     <input
-                      type="number"
-                      min={1}
-                      max={90}
-                      value={criteria.days}
-                      onChange={(e) =>
-                        setCriteria({ ...criteria, days: Number(e.target.value) || 5 })
-                      }
+                      type="text"
+                      inputMode="numeric"
+                      value={daysInput}
+                      onChange={(e) => {
+                        setDaysInput(e.target.value);
+                        if (daysError) setDaysError(null);
+                      }}
+                      placeholder="1～180"
                       className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[14px] text-on-surface tabular-nums"
                     />
+                    {daysError && <span className="text-[11px] text-emergency">{daysError}</span>}
                   </div>
                   <div className="flex flex-col gap-1">
                     <label className="text-[12px] text-on-surface-variant">預算（元）</label>
                     <input
-                      type="number"
-                      min={200}
-                      max={5000}
-                      step={50}
-                      value={criteria.budget}
-                      onChange={(e) =>
-                        setCriteria({ ...criteria, budget: Number(e.target.value) || 500 })
-                      }
+                      type="text"
+                      inputMode="numeric"
+                      value={budgetInput}
+                      onChange={(e) => {
+                        setBudgetInput(e.target.value);
+                        if (budgetError) setBudgetError(null);
+                      }}
+                      placeholder="例如：500"
                       className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[14px] text-on-surface tabular-nums"
                     />
+                    {budgetError && (
+                      <span className="text-[11px] text-emergency">{budgetError}</span>
+                    )}
                   </div>
                 </div>
                 <div className="flex flex-col gap-1">

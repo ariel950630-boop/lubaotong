@@ -2,14 +2,13 @@ import React, { useState } from 'react';
 import { formatEvidenceTimestamp, formatTripDatesRange } from '../data/travelData';
 import { AVATAR_OPTIONS, getAvatarOption } from '../services/authService';
 import {
-  COVERAGE_CATEGORY_LABELS,
   type AppScreen,
   type AuthUser,
   type CreateUserPolicyInput,
-  type CreditCard,
   type PolicyCatalogData,
   type ReminderFrequency,
   type Trip,
+  type UserCardItem,
   type UserPolicy,
   type UserSettings,
 } from '../types';
@@ -22,7 +21,7 @@ interface SettingsViewProps {
   userPolicies: UserPolicy[];
   policyCatalog: PolicyCatalogData | null;
   onCreateUserPolicy: (input: CreateUserPolicyInput) => Promise<void>;
-  creditCards: CreditCard[];
+  userCards: UserCardItem[];
   settings: UserSettings;
   onUpdateSettings: (next: UserSettings) => Promise<void> | void;
   onToggleCreditCard: (cardId: string) => void;
@@ -48,7 +47,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   userPolicies,
   policyCatalog,
   onCreateUserPolicy,
-  creditCards,
+  userCards,
   settings,
   onUpdateSettings,
   onToggleCreditCard,
@@ -71,7 +70,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [policyNo, setPolicyNo] = useState('');
   const [policyStartAt, setPolicyStartAt] = useState('');
   const [policyEndAt, setPolicyEndAt] = useState('');
-  const [policyPurchasedAt, setPolicyPurchasedAt] = useState('');
+  const [policyDateError, setPolicyDateError] = useState<string | null>(null);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyFormError, setPolicyFormError] = useState<string | null>(null);
 
@@ -112,6 +111,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleOpenAddPolicy = () => {
     setPolicyFormError(null);
+    setPolicyDateError(null);
     setPolicyStartAt(trip?.startDate || '');
     setPolicyEndAt(trip?.endDate || '');
     setShowAddPolicy(true);
@@ -119,29 +119,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPolicyFormError(null);
+    setPolicyDateError(null);
     if (!selectedProductId) {
       setPolicyFormError('請先搜尋並選擇保單商品');
       return;
     }
-    if (!policyNo.trim()) {
-      setPolicyFormError('請填寫保單號碼');
+    if (policyStartAt && policyEndAt && policyEndAt < policyStartAt) {
+      setPolicyDateError('結束日期不能早於起保日期');
       return;
     }
     setSavingPolicy(true);
-    setPolicyFormError(null);
     try {
       await onCreateUserPolicy({
         tripId: trip?.id ?? null,
         tiiProductId: selectedProductId,
-        policyNo: policyNo.trim(),
+        policyNo: policyNo.trim() || undefined,
         startAt: policyStartAt,
         endAt: policyEndAt,
-        purchasedAt: policyPurchasedAt || undefined,
       });
       setPolicySearch('');
       setSelectedProductId('');
       setPolicyNo('');
-      setPolicyPurchasedAt('');
       setShowAddPolicy(false);
     } catch (err) {
       setPolicyFormError(err instanceof Error ? err.message : '新增保單失敗，請稍後再試');
@@ -559,95 +558,121 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     信用卡附加保障
                   </h2>
                 </div>
-                <span className="font-label text-[11px] text-on-surface-variant">
-                  避免重複投保
-                </span>
-              </div>
-
-              <div className="flex flex-col gap-3">
-                {creditCards.map((card) => (
-                  <div
-                    key={card.id}
-                    className={`rounded-lg border p-3.5 flex flex-col gap-2 transition-colors ${
-                      card.activeForTrip
-                        ? 'border-primary bg-primary-container/30'
-                        : 'border-outline-variant bg-surface-container-low'
-                    }`}
+                {authUser ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('credit-cards')}
+                    className="px-2.5 py-1 rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-semibold hover:bg-secondary-container"
                   >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex flex-col">
-                        <span className="font-title text-[14px] font-semibold text-on-surface">
-                          {card.bankName} {card.cardName}
-                        </span>
-                        <span className="font-mono text-[12px] text-on-surface-variant tabular-nums">
-                          •••• {card.lastFour}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={card.activeForTrip}
-                        aria-label={`本次旅程啟用 ${card.bankName} ${card.cardName}`}
-                        onClick={() => onToggleCreditCard(card.id)}
-                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                          card.activeForTrip
-                            ? 'bg-primary border-primary'
-                            : 'bg-surface-container border-outline-variant'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-surface shadow transition-transform ${
-                            card.activeForTrip ? 'translate-x-5' : 'translate-x-1'
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {card.coveredCategories.map((cat) => (
-                        <span
-                          key={cat}
-                          className="px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-label text-[11px] font-medium"
-                        >
-                          {COVERAGE_CATEGORY_LABELS[cat]}
-                        </span>
-                      ))}
-                    </div>
-
-                    <p className="font-body text-[12px] text-on-surface-variant leading-[17px]">
-                      {card.flightDelayRule} · {card.baggageDelayRule}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* 資料與帳號管理（刪除所有資料） */}
-            <section
-              aria-label="資料與帳號管理"
-              className="bg-surface rounded-lg p-5 border border-emergency/30 shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-3"
-            >
-              <div className="flex items-center gap-2">
-                <span className="w-9 h-9 rounded-md bg-emergency-container text-emergency flex items-center justify-center">
-                  <Icon name="delete_forever" className="text-[20px]" aria-hidden="true" />
-                </span>
-                <div className="flex flex-col">
-                  <h2 className="font-title text-[16px] font-semibold text-on-surface">
-                    刪除我的所有資料
-                  </h2>
-                  <span className="font-body text-[12px] text-on-surface-variant">
-                    將清除旅程設定、每日回報、證據紀錄與帳號資料，無法復原
+                    管理信用卡
+                  </button>
+                ) : (
+                  <span className="font-label text-[11px] text-on-surface-variant">
+                    避免重複投保
                   </span>
-                </div>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => setDeleteStep(1)}
-                className="w-full py-2.5 px-3 min-h-[44px] rounded-md border border-emergency/40 bg-emergency-container/50 text-emergency font-label text-[13px] font-semibold hover:bg-emergency-container transition-colors"
-              >
-                刪除我的所有資料
-              </button>
+
+              {!authUser ? (
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <span className="font-body text-[13px] text-on-surface-variant">
+                    登入後可以新增你的信用卡
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onRequestLogin('登入後即可新增並管理你的信用卡保障。')}
+                    className="px-3.5 py-2 rounded-md bg-primary text-on-primary font-label text-[12px] font-semibold shrink-0"
+                  >
+                    登入
+                  </button>
+                </div>
+              ) : userCards.length === 0 ? (
+                <p className="font-body text-[13px] text-on-surface-variant">
+                  尚未新增信用卡，可點擊右上角「管理信用卡」新增卡片。
+                </p>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {userCards.map((card) => (
+                    <div
+                      key={card.id}
+                      className={`rounded-lg border p-3.5 flex flex-col gap-2 transition-colors ${
+                        card.activeForTrip
+                          ? 'border-primary bg-primary-container/30'
+                          : 'border-outline-variant bg-surface-container-low'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-col">
+                          <span className="font-title text-[14px] font-semibold text-on-surface">
+                            {card.bankName} {card.cardName}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={card.activeForTrip}
+                          aria-label={`本次旅程啟用 ${card.bankName} ${card.cardName}`}
+                          onClick={() => onToggleCreditCard(card.id)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                            card.activeForTrip
+                              ? 'bg-primary border-primary'
+                              : 'bg-surface-container border-outline-variant'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-surface shadow transition-transform ${
+                              card.activeForTrip ? 'translate-x-5' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      <p className="font-body text-[11px] text-on-surface-variant">
+                        打開代表這趟旅程的機票或團費會用這張卡支付，保障才會生效
+                      </p>
+
+                      {card.coverages.length === 0 ? (
+                        <p className="font-body text-[12px] text-on-surface-variant">
+                          這張卡的旅遊保障資料整理中
+                        </p>
+                      ) : (
+                        <p className="font-body text-[12px] text-on-surface-variant leading-[17px]">
+                          {card.coverages.map((c) => c.title).join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
+
+            {/* 資料與帳號管理（僅登入時顯示刪除所有資料） */}
+            {authUser && (
+              <section
+                aria-label="資料與帳號管理"
+                className="bg-surface rounded-lg p-5 border border-emergency/30 shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-3"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="w-9 h-9 rounded-md bg-emergency-container text-emergency flex items-center justify-center">
+                    <Icon name="delete_forever" className="text-[20px]" aria-hidden="true" />
+                  </span>
+                  <div className="flex flex-col">
+                    <h2 className="font-title text-[16px] font-semibold text-on-surface">
+                      刪除我的所有資料
+                    </h2>
+                    <span className="font-body text-[12px] text-on-surface-variant">
+                      將清除旅程設定、每日回報、證據紀錄與帳號資料，無法復原
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeleteStep(1)}
+                  className="w-full py-2.5 px-3 min-h-[44px] rounded-md border border-emergency/40 bg-emergency-container/50 text-emergency font-label text-[13px] font-semibold hover:bg-emergency-container transition-colors"
+                >
+                  刪除我的所有資料
+                </button>
+              </section>
+            )}
           </div>
         </div>
 
@@ -836,11 +861,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="flex flex-col gap-1.5">
               <label className="font-label text-[12px] font-medium text-on-surface-variant">
-                保單號碼
+                保單號碼（選填，理賠和救援時會用到）
               </label>
               <input
                 type="text"
-                required
                 value={policyNo}
                 onChange={(e) => setPolicyNo(e.target.value)}
                 placeholder="輸入保單號碼"
@@ -848,41 +872,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1">
-                <label className="font-label text-[12px] font-medium text-on-surface-variant">
-                  起保日期
-                </label>
-                <input
-                  type="date"
-                  value={policyStartAt}
-                  onChange={(e) => setPolicyStartAt(e.target.value)}
-                  className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-                />
+            <div className="flex flex-col gap-1.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                    起保日期
+                  </label>
+                  <input
+                    type="date"
+                    value={policyStartAt}
+                    onChange={(e) => {
+                      setPolicyStartAt(e.target.value);
+                      if (policyDateError) setPolicyDateError(null);
+                    }}
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                    結束日期
+                  </label>
+                  <input
+                    type="date"
+                    value={policyEndAt}
+                    onChange={(e) => {
+                      setPolicyEndAt(e.target.value);
+                      if (policyDateError) setPolicyDateError(null);
+                    }}
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
               </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-label text-[12px] font-medium text-on-surface-variant">
-                  結束日期
-                </label>
-                <input
-                  type="date"
-                  value={policyEndAt}
-                  onChange={(e) => setPolicyEndAt(e.target.value)}
-                  className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label className="font-label text-[12px] font-medium text-on-surface-variant">
-                投保日期（選填）
-              </label>
-              <input
-                type="date"
-                value={policyPurchasedAt}
-                onChange={(e) => setPolicyPurchasedAt(e.target.value)}
-                className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-              />
+              {policyDateError && (
+                <p className="text-[12px] text-emergency">{policyDateError}</p>
+              )}
             </div>
 
             {policyFormError && (

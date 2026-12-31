@@ -4,6 +4,7 @@ import { ClaimPrepView } from './components/ClaimPrepView';
 import { ClaimsView } from './components/ClaimsView';
 import { CompareView } from './components/CompareView';
 import { CoverageView } from './components/CoverageView';
+import { CreditCardsView } from './components/CreditCardsView';
 import { DailyCheckinView } from './components/DailyCheckinView';
 import { HomeView } from './components/HomeView';
 import { LoginSheetModal } from './components/LoginSheetModal';
@@ -17,13 +18,22 @@ import { SosEmergencyView } from './components/SosEmergencyView';
 import { SplashScreen } from './components/SplashScreen';
 import {
   COVERAGE_ITEMS,
-  INITIAL_CHAT_MESSAGES,
-  INITIAL_CREDIT_CARDS,
   INITIAL_RECOMMENDATIONS,
   POLICY_PLANS,
 } from './data/travelData';
+import {
+  addUserCard,
+  deleteUserCard,
+  fetchUserCardsWithCoverages,
+  toggleUserCardActive,
+} from './services/cardService';
 import { fetchDailyCheckins, saveDailyCheckin } from './services/checkinService';
 import { fetchTripCompanions } from './services/companionService';
+import {
+  addEmergencyContact,
+  deleteEmergencyContact,
+  fetchEmergencyContacts,
+} from './services/emergencyContactService';
 import {
   createIncident,
   fetchChecklistsByIncidents,
@@ -46,7 +56,12 @@ import {
   joinTripByCode,
   updateFlightStatus,
 } from './services/tripService';
-import { createUserPolicy, fetchUserPolicies } from './services/userPolicyService';
+import {
+  createUserPolicy,
+  deleteUserPolicy,
+  fetchUserPolicies,
+  updateUserPolicy,
+} from './services/userPolicyService';
 import {
   deleteAllUserData,
   getCurrentUser,
@@ -66,8 +81,8 @@ import type {
   CreateIncidentInput,
   CreateTripInput,
   CreateUserPolicyInput,
-  CreditCard,
   DailyCheckin,
+  DbEmergencyContact,
   DbEvidenceRow,
   DbIncident,
   DbIncidentChecklistItem,
@@ -75,6 +90,7 @@ import type {
   FlightStatus,
   PolicyCatalogData,
   Trip,
+  UserCardItem,
   UserPolicy,
   UserSettings,
 } from './types';
@@ -180,12 +196,8 @@ export default function App() {
   }, []);
 
   const [companions, setCompanions] = useState<Companion[]>([]);
-  const [selectedPolicyIds, setSelectedPolicyIds] = useState<string[]>(() =>
-    loadStored('tc_selected_policies_v1', ['cathay-a', 'fubon-b'])
-  );
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
-    loadStored('tc_chat_messages_v1', INITIAL_CHAT_MESSAGES)
-  );
+  const [selectedPolicyIds, setSelectedPolicyIds] = useState<string[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [incidents, setIncidents] = useState<DbIncident[]>([]);
   const [checklistItems, setChecklistItems] = useState<DbIncidentChecklistItem[]>([]);
   const [evidenceFiles, setEvidenceFiles] = useState<DbEvidenceRow[]>([]);
@@ -193,9 +205,20 @@ export default function App() {
   const [userSettings, setUserSettings] = useState<UserSettings>(() => ({
     ...DEFAULT_USER_SETTINGS,
   }));
-  const [creditCards, setCreditCards] = useState<CreditCard[]>(() =>
-    loadStored('tc_credit_cards_v1', INITIAL_CREDIT_CARDS)
-  );
+  const [userCards, setUserCards] = useState<UserCardItem[]>([]);
+  const [userCardsLoading, setUserCardsLoading] = useState<boolean>(false);
+  const [emergencyContacts, setEmergencyContacts] = useState<DbEmergencyContact[]>([]);
+
+  // Clean up legacy localStorage keys once on startup
+  useEffect(() => {
+    try {
+      localStorage.removeItem('tc_credit_cards_v1');
+      localStorage.removeItem('tc_selected_policies_v1');
+      localStorage.removeItem('tc_chat_messages_v1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const [pendingChatPrompt, setPendingChatPrompt] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -250,6 +273,26 @@ export default function App() {
   useEffect(() => {
     void loadPolicyCatalog();
   }, [loadPolicyCatalog]);
+
+  useEffect(() => {
+    if (!authUser || !trip) {
+      setEmergencyContacts([]);
+      return;
+    }
+    let cancelled = false;
+    fetchEmergencyContacts(trip.id)
+      .then((loaded) => {
+        if (!cancelled) {
+          setEmergencyContacts(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 emergency_contacts 失敗：', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, trip]);
 
   useEffect(() => {
     if (!authUser) {
@@ -312,6 +355,26 @@ export default function App() {
   }, [authUser, trip]);
 
   useEffect(() => {
+    if (!authUser || !trip) {
+      setEmergencyContacts([]);
+      return;
+    }
+    let cancelled = false;
+    fetchEmergencyContacts(trip.id)
+      .then((loaded) => {
+        if (!cancelled) {
+          setEmergencyContacts(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 emergency_contacts 失敗：', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, trip]);
+
+  useEffect(() => {
     if (!authUser) {
       setUserPolicies([]);
       return;
@@ -348,6 +411,26 @@ export default function App() {
   }, [chatMessages]);
 
   useEffect(() => {
+    if (!authUser || !trip) {
+      setEmergencyContacts([]);
+      return;
+    }
+    let cancelled = false;
+    fetchEmergencyContacts(trip.id)
+      .then((loaded) => {
+        if (!cancelled) {
+          setEmergencyContacts(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 emergency_contacts 失敗：', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, trip]);
+
+  useEffect(() => {
     if (!authUser) {
       setIncidents([]);
       setChecklistItems([]);
@@ -378,12 +461,51 @@ export default function App() {
   }, [authUser]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('tc_credit_cards_v1', JSON.stringify(creditCards));
-    } catch {
-      // Ignore storage quota errors
+    if (!authUser || !trip) {
+      setEmergencyContacts([]);
+      return;
     }
-  }, [creditCards]);
+    let cancelled = false;
+    fetchEmergencyContacts(trip.id)
+      .then((loaded) => {
+        if (!cancelled) {
+          setEmergencyContacts(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 emergency_contacts 失敗：', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, trip]);
+
+  useEffect(() => {
+    if (!authUser) {
+      setUserCards([]);
+      setUserCardsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setUserCardsLoading(true);
+    fetchUserCardsWithCoverages()
+      .then((loaded) => {
+        if (!cancelled) {
+          setUserCards(loaded);
+        }
+      })
+      .catch((err) => {
+        console.warn('讀取 user_cards 失敗：', err);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setUserCardsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -548,7 +670,31 @@ export default function App() {
     async (input: CreateUserPolicyInput) => {
       const created = await createUserPolicy(input);
       setUserPolicies((prev) => [created, ...prev]);
-      showToast(`已新增保單 ${created.policyNumber}`);
+      showToast(
+        created.policyNumber
+          ? `已新增保單 ${created.policyNumber}`
+          : `已新增保單 ${created.insurerDisplay}`
+      );
+    },
+    [showToast]
+  );
+
+  const handleUpdateUserPolicy = useCallback(
+    async (userPolicyId: string, input: CreateUserPolicyInput) => {
+      const updated = await updateUserPolicy(userPolicyId, input);
+      setUserPolicies((prev) =>
+        prev.map((up) => (up.id === updated.id ? updated : up))
+      );
+      showToast('已更新保單資料');
+    },
+    [showToast]
+  );
+
+  const handleDeleteUserPolicy = useCallback(
+    async (userPolicyId: string) => {
+      await deleteUserPolicy(userPolicyId);
+      setUserPolicies((prev) => prev.filter((up) => up.id !== userPolicyId));
+      showToast('已刪除保單');
     },
     [showToast]
   );
@@ -572,6 +718,10 @@ export default function App() {
     setIncidents([]);
     setChecklistItems([]);
     setEvidenceFiles([]);
+    setUserCards([]);
+    setEmergencyContacts([]);
+    setSelectedPolicyIds([]);
+    setChatMessages([]);
     setShowOnboarding(false);
     pendingActionRef.current = null;
     performNavigate('home');
@@ -588,11 +738,12 @@ export default function App() {
     setIncidents([]);
     setChecklistItems([]);
     setEvidenceFiles([]);
-    setSelectedPolicyIds(['cathay-a', 'fubon-b']);
-    setChatMessages(INITIAL_CHAT_MESSAGES);
+    setSelectedPolicyIds([]);
+    setChatMessages([]);
     setDailyCheckins([]);
     setUserSettings({ ...DEFAULT_USER_SETTINGS });
-    setCreditCards(INITIAL_CREDIT_CARDS);
+    setUserCards([]);
+    setEmergencyContacts([]);
     performNavigate('home');
     showToast('已刪除所有個人資料並登出');
   }, [performNavigate, showToast]);
@@ -711,14 +862,72 @@ export default function App() {
     [authUser, showToast, userSettings]
   );
 
-  const handleToggleCreditCard = (cardId: string) => {
-    setCreditCards((prev) =>
-      prev.map((card) =>
-        card.id === cardId ? { ...card, activeForTrip: !card.activeForTrip } : card
-      )
-    );
-    showToast('已更新本次旅程使用的信用卡保障');
-  };
+  const handleAddUserCard = useCallback(
+    async (input: { cardId: string }) => {
+      const created = await addUserCard(input);
+      setUserCards((prev) => [created, ...prev]);
+      showToast(`已新增信用卡 ${created.bankName} ${created.cardName}`);
+    },
+    [showToast]
+  );
+
+  const handleToggleCreditCard = useCallback(
+    async (cardId: string, nextActive?: boolean) => {
+      const target = userCards.find((c) => c.id === cardId);
+      if (!target) return;
+      const desired = nextActive !== undefined ? nextActive : !target.activeForTrip;
+      setUserCards((prev) =>
+        prev.map((card) =>
+          card.id === cardId ? { ...card, activeForTrip: desired } : card
+        )
+      );
+      try {
+        await toggleUserCardActive(cardId, desired);
+        showToast('已更新本次旅程使用的信用卡保障');
+      } catch (err) {
+        setUserCards((prev) =>
+          prev.map((card) =>
+            card.id === cardId ? { ...card, activeForTrip: target.activeForTrip } : card
+          )
+        );
+        showToast(err instanceof Error ? err.message : '更新信用卡狀態失敗');
+      }
+    },
+    [showToast, userCards]
+  );
+
+  const handleDeleteUserCard = useCallback(
+    async (userCardId: string) => {
+      await deleteUserCard(userCardId);
+      setUserCards((prev) => prev.filter((c) => c.id !== userCardId));
+      showToast('已移除信用卡');
+    },
+    [showToast]
+  );
+
+  const handleAddEmergencyContact = useCallback(
+    async (input: { name: string; phone: string; relation?: string }) => {
+      if (!trip) {
+        throw new Error('請先建立行程');
+      }
+      const created = await addEmergencyContact({
+        tripId: trip.id,
+        ...input,
+      });
+      setEmergencyContacts((prev) => [...prev, created]);
+      showToast(`已新增緊急聯絡人 ${created.name}`);
+    },
+    [showToast, trip]
+  );
+
+  const handleDeleteEmergencyContact = useCallback(
+    async (contactId: string) => {
+      await deleteEmergencyContact(contactId);
+      setEmergencyContacts((prev) => prev.filter((c) => c.id !== contactId));
+      showToast('已刪除緊急聯絡人');
+    },
+    [showToast]
+  );
 
   const showBottomNav = PRIMARY_TAB_SCREENS.includes(screen);
   const isAuthenticated = Boolean(authUser);
@@ -749,7 +958,9 @@ export default function App() {
           onCreateFlight={handleCreateFlight}
           onUpdateFlightStatus={handleUpdateFlightStatus}
           onJoinTripByCode={handleJoinTripByCode}
+          authUser={authUser}
           userPolicy={userPolicy}
+          emergencyContacts={emergencyContacts}
           dailyCheckins={dailyCheckins}
           companions={companions}
           coverageItems={COVERAGE_ITEMS}
@@ -776,6 +987,11 @@ export default function App() {
         <CoverageView
           trip={trip}
           catalog={policyCatalog}
+          userPolicies={userPolicies}
+          userCards={userCards}
+          onCreateUserPolicy={handleCreateUserPolicy}
+          onUpdateUserPolicy={handleUpdateUserPolicy}
+          onDeleteUserPolicy={handleDeleteUserPolicy}
           loading={policyCatalogLoading}
           error={policyCatalogError}
           onRetry={() => void loadPolicyCatalog()}
@@ -860,6 +1076,20 @@ export default function App() {
         />
       )}
 
+      {screen === 'credit-cards' && (
+        <CreditCardsView
+          userCards={userCards}
+          loading={userCardsLoading}
+          isAuthenticated={isAuthenticated}
+          onRequestLogin={(reason) => openLoginSheet(reason)}
+          onAddCard={handleAddUserCard}
+          onToggleCardActive={handleToggleCreditCard}
+          onDeleteCard={handleDeleteUserCard}
+          onNavigate={handleNavigate}
+          onShowToast={showToast}
+        />
+      )}
+
       {screen === 'settings' && (
         <SettingsView
           authUser={authUser}
@@ -868,10 +1098,10 @@ export default function App() {
           userPolicies={userPolicies}
           policyCatalog={policyCatalog}
           onCreateUserPolicy={handleCreateUserPolicy}
-          creditCards={creditCards}
+          userCards={userCards}
           settings={userSettings}
           onUpdateSettings={handleUpdateSettings}
-          onToggleCreditCard={handleToggleCreditCard}
+          onToggleCreditCard={(id) => void handleToggleCreditCard(id)}
           onUpdateProfile={handleUpdateProfile}
           onSignOut={handleSignOut}
           onDeleteAllData={handleDeleteAllData}
@@ -885,6 +1115,9 @@ export default function App() {
         <SosEmergencyView
           trip={trip}
           userPolicy={userPolicy}
+          emergencyContacts={emergencyContacts}
+          onAddEmergencyContact={handleAddEmergencyContact}
+          onDeleteEmergencyContact={handleDeleteEmergencyContact}
           isAuthenticated={isAuthenticated}
           onRequestLogin={(reason) => openLoginSheet(reason)}
           onBack={() => handleNavigate(previousScreen === 'sos' ? 'home' : previousScreen)}

@@ -1,16 +1,22 @@
 import React, { useState } from 'react';
 import {
   EMBASSY_INFO,
-  EMERGENCY_CONTACTS,
   OFFLINE_HOSPITALS,
   PHRASE_CARDS,
 } from '../data/travelData';
-import type { AppScreen, Trip, UserPolicy } from '../types';
+import type { AppScreen, DbEmergencyContact, Trip, UserPolicy } from '../types';
 import { Icon } from './Icon';
 
 interface SosEmergencyViewProps {
   trip: Trip | null;
   userPolicy: UserPolicy | null;
+  emergencyContacts: DbEmergencyContact[];
+  onAddEmergencyContact: (input: {
+    name: string;
+    phone: string;
+    relation?: string;
+  }) => Promise<void>;
+  onDeleteEmergencyContact: (contactId: string) => Promise<void>;
   isAuthenticated: boolean;
   onRequestLogin: (reason?: string) => void;
   onBack: () => void;
@@ -27,50 +33,155 @@ const GENERIC_EMERGENCY_NUMBERS = [
 export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
   trip,
   userPolicy,
+  emergencyContacts,
+  onAddEmergencyContact,
+  onDeleteEmergencyContact,
   isAuthenticated,
   onRequestLogin,
   onBack,
+  onNavigate,
   onShowToast,
 }) => {
-  const [address, setAddress] = useState(trip?.currentAddress ?? '');
-  const [coords, setCoords] = useState(trip?.coordinates ?? '');
+  const [gpsCoords, setGpsCoords] = useState<{ lat: string; lng: string } | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationFallbackNote, setLocationFallbackNote] = useState<string | null>(null);
+  const [shareText, setShareText] = useState<string | null>(null);
   const [activeSheet, setActiveSheet] = useState<
-    null | 'call' | 'share' | 'hospitals' | 'embassy' | 'phrases'
+    null | 'call' | 'share' | 'hospitals' | 'embassy' | 'phrases' | 'add-contact'
   >(null);
   const [phraseFilter, setPhraseFilter] = useState<'全部' | '就醫溝通' | '機場與報案'>('全部');
 
-  const handleCopyLocation = async () => {
-    const text = isAuthenticated
-      ? `${address} (${coords})${userPolicy?.policyNumber ? `｜保單號：${userPolicy.policyNumber}` : ''}`
-      : `${address} (${coords})`;
+  const [contactName, setContactName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactRelation, setContactRelation] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+
+  const tripAddress = trip?.currentAddress?.trim() || '';
+
+  const resolveLocationPayload = async (): Promise<{
+    text: string;
+    usedFallbackAddress: boolean;
+  } | null> => {
+    setLocating(true);
+    setLocationFallbackNote(null);
+
+    const getPosition = (): Promise<GeolocationPosition> =>
+      new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('不支援定位'));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          timeout: 8000,
+          enableHighAccuracy: true,
+        });
+      });
+
     try {
-      await navigator.clipboard.writeText(text);
-      onShowToast(
-        isAuthenticated ? '已複製目前位置與保單號碼' : '已複製目前位置資訊'
-      );
+      const pos = await getPosition();
+      const lat = pos.coords.latitude.toFixed(6);
+      const lng = pos.coords.longitude.toFixed(6);
+      setGpsCoords({ lat, lng });
+      const mapsUrl = `https://maps.google.com/?q=${lat},${lng}`;
+      const policySuffix =
+        isAuthenticated && userPolicy?.policyNumber
+          ? `\n保單號：${userPolicy.policyNumber}`
+          : '';
+      return {
+        text: `我目前的位置：${lat}, ${lng}\nGoogle 地圖：${mapsUrl}${policySuffix}`,
+        usedFallbackAddress: false,
+      };
     } catch {
-      onShowToast('已複製目前位置資訊');
+      if (tripAddress) {
+        setLocationFallbackNote('這是你填寫的住宿地址，不是即時定位');
+        const policySuffix =
+          isAuthenticated && userPolicy?.policyNumber
+            ? `\n保單號：${userPolicy.policyNumber}`
+            : '';
+        return {
+          text: `我填寫的住宿地址：${tripAddress}（註：這是你填寫的住宿地址，不是即時定位）${policySuffix}`,
+          usedFallbackAddress: true,
+        };
+      }
+      onShowToast('無法取得位置，請開啟定位權限');
+      return null;
+    } finally {
+      setLocating(false);
     }
   };
 
-  const handleRefreshGps = () => {
-    if (!navigator.geolocation) {
-      onShowToast('目前裝置不支援 GPS 定位，已保留離線座標');
+  const handleCopyLocation = async () => {
+    const result = await resolveLocationPayload();
+    if (!result) return;
+    try {
+      await navigator.clipboard.writeText(result.text);
+      onShowToast(
+        result.usedFallbackAddress
+          ? '已複製住宿地址（這是你填寫的住宿地址，不是即時定位）'
+          : '已複製即時 GPS 位置與 Google 地圖連結'
+      );
+    } catch {
+      onShowToast('無法寫入剪貼簿，請手動複製畫面上的位置');
+    }
+  };
+
+  const handleRefreshGps = async () => {
+    const result = await resolveLocationPayload();
+    if (!result) return;
+    onShowToast(
+      result.usedFallbackAddress
+        ? '無法取得即時定位，改顯示你填寫的住宿地址（不是即時定位）'
+        : '已更新目前 GPS 座標'
+    );
+  };
+
+  const handleShareLocation = async () => {
+    const result = await resolveLocationPayload();
+    if (!result) return;
+
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: '旅保通 SOS 位置分享',
+          text: result.text,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+        // Fall through to SMS fallback if share failed
+      }
+    }
+
+    setShareText(result.text);
+    setActiveSheet('share');
+  };
+
+  const handleSaveContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setContactError(null);
+    if (!contactName.trim() || !contactPhone.trim()) {
+      setContactError('請填寫聯絡人姓名與電話');
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(4);
-        const lng = pos.coords.longitude.toFixed(4);
-        setCoords(`${lat}° N, ${lng}° E`);
-        setAddress('已取得即時 GPS 定位座標');
-        onShowToast('已更新目前 GPS 座標');
-      },
-      () => {
-        onShowToast('定位權限未開啟，持續顯示最後同步位置');
-      },
-      { timeout: 5000 }
-    );
+    setSavingContact(true);
+    try {
+      await onAddEmergencyContact({
+        name: contactName.trim(),
+        phone: contactPhone.trim(),
+        relation: contactRelation.trim() || undefined,
+      });
+      setContactName('');
+      setContactPhone('');
+      setContactRelation('');
+      setActiveSheet(null);
+    } catch (err) {
+      setContactError(err instanceof Error ? err.message : '新增緊急聯絡人失敗');
+    } finally {
+      setSavingContact(false);
+    }
   };
 
   const handleSpeakJapanese = (jaText: string) => {
@@ -194,34 +305,59 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={handleRefreshGps}
-                    className="text-[11px] font-medium text-primary hover:underline inline-flex items-center gap-0.5"
+                    disabled={locating}
+                    onClick={() => void handleRefreshGps()}
+                    className="text-[11px] font-medium text-primary hover:underline inline-flex items-center gap-0.5 disabled:opacity-60"
                   >
                     <Icon name="my_location" className="text-[14px]" />
-                    <span>更新 GPS</span>
+                    <span>{locating ? '定位中…' : '更新 GPS'}</span>
                   </button>
                 </div>
-                <p className="font-title text-[16px] font-semibold text-on-surface text-pretty">
-                  {address}
-                </p>
-                <span className="font-mono text-[13px] font-medium text-primary tabular-nums">
-                  {coords}
-                </span>
+                {gpsCoords ? (
+                  <>
+                    <p className="font-mono text-[15px] font-semibold text-on-surface tabular-nums">
+                      {gpsCoords.lat}, {gpsCoords.lng}
+                    </p>
+                    <a
+                      href={`https://maps.google.com/?q=${gpsCoords.lat},${gpsCoords.lng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-[12px] text-primary hover:underline break-all"
+                    >
+                      https://maps.google.com/?q={gpsCoords.lat},{gpsCoords.lng}
+                    </a>
+                  </>
+                ) : tripAddress ? (
+                  <>
+                    <p className="font-title text-[16px] font-semibold text-on-surface text-pretty">
+                      {tripAddress}
+                    </p>
+                    <span className="font-body text-[12px] text-on-surface-variant">
+                      {locationFallbackNote || '這是你填寫的住宿地址，不是即時定位'}
+                    </span>
+                  </>
+                ) : (
+                  <p className="font-body text-[14px] text-on-surface-variant">
+                    尚未取得位置
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  disabled={locating}
                   onClick={() => void handleCopyLocation()}
-                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 min-h-[44px] rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-medium hover:bg-secondary-container transition-colors"
+                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 min-h-[44px] rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-medium hover:bg-secondary-container transition-colors disabled:opacity-60"
                 >
                   <Icon name="content_copy" className="text-[18px]" aria-hidden="true" />
-                  <span>複製位置</span>
+                  <span>{locating ? '定位中…' : '複製位置'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveSheet('share')}
-                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 min-h-[44px] rounded-md bg-primary text-on-primary font-label text-[12px] font-medium hover:opacity-95 transition-opacity"
+                  disabled={locating}
+                  onClick={() => void handleShareLocation()}
+                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 min-h-[44px] rounded-md bg-primary text-on-primary font-label text-[12px] font-medium hover:opacity-95 transition-opacity disabled:opacity-60"
                 >
                   <Icon name="share_location" className="text-[18px]" aria-hidden="true" />
                   <span>傳送位置給緊急聯絡人</span>
@@ -234,37 +370,98 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
           <div className="lg:col-span-6 flex flex-col gap-5">
             {/* 緊急聯絡人列表 */}
             <section aria-label="緊急聯絡人" className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="font-title text-[16px] font-semibold text-on-surface">
                   緊急聯絡人
                 </h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-label text-[11px] font-medium">
-                  與同行者共用
-                </span>
+                {isAuthenticated && trip && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContactError(null);
+                      setActiveSheet('add-contact');
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-semibold hover:bg-secondary-container"
+                  >
+                    <Icon name="add" className="text-[16px]" aria-hidden="true" />
+                    <span>新增聯絡人</span>
+                  </button>
+                )}
               </div>
 
-              <div className="bg-surface rounded-lg border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] divide-y divide-outline-variant">
-                {EMERGENCY_CONTACTS.map((c) => (
-                  <div key={c.id} className="p-4 flex items-center justify-between gap-3">
-                    <div className="flex flex-col">
-                      <span className="font-title text-[15px] font-semibold text-on-surface">
-                        {c.title}
-                      </span>
-                      <span className="font-mono text-[13px] font-medium text-on-surface-variant tabular-nums">
-                        {c.phone}
-                      </span>
+              {!isAuthenticated ? (
+                <div className="bg-surface rounded-lg border border-outline-variant p-5 flex items-center justify-between gap-3">
+                  <span className="font-body text-[13px] text-on-surface-variant">
+                    登入後可以設定緊急聯絡人
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onRequestLogin('登入後即可設定這趟旅程的緊急聯絡人。')}
+                    className="px-4 py-2 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold shrink-0"
+                  >
+                    登入
+                  </button>
+                </div>
+              ) : !trip ? (
+                <div className="bg-surface rounded-lg border border-outline-variant p-5 flex items-center justify-between gap-3">
+                  <span className="font-body text-[13px] text-on-surface-variant">
+                    先建立行程，就能設定這趟旅程的緊急聯絡人
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('home')}
+                    className="px-3.5 py-2 rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-semibold shrink-0"
+                  >
+                    前往首頁
+                  </button>
+                </div>
+              ) : emergencyContacts.length === 0 ? (
+                <div className="bg-surface rounded-lg border border-outline-variant p-5 text-[13px] text-on-surface-variant">
+                  這趟旅程尚未設定緊急聯絡人，點擊右上方「新增聯絡人」加入親友或同行者電話。
+                </div>
+              ) : (
+                <div className="bg-surface rounded-lg border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] divide-y divide-outline-variant">
+                  {emergencyContacts.map((c) => (
+                    <div key={c.id} className="p-4 flex items-center justify-between gap-3">
+                      <div className="flex flex-col min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-title text-[15px] font-semibold text-on-surface truncate">
+                            {c.name}
+                          </span>
+                          {c.relation && (
+                            <span className="px-2 py-0.5 rounded-full bg-surface-container text-[11px] text-on-surface-variant">
+                              {c.relation}
+                            </span>
+                          )}
+                        </div>
+                        <a
+                          href={`tel:${c.phone.replace(/\s+/g, '')}`}
+                          className="font-mono text-[13px] font-medium text-primary hover:underline tabular-nums"
+                        >
+                          {c.phone}
+                        </a>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <a
+                          href={`tel:${c.phone.replace(/\s+/g, '')}`}
+                          aria-label={`撥打給${c.name}`}
+                          className="w-10 h-10 rounded-full bg-primary-container text-primary flex items-center justify-center hover:bg-secondary-container transition-colors"
+                        >
+                          <Icon name="call" className="text-[20px]" aria-hidden="true" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteEmergencyContact(c.id)}
+                          aria-label={`刪除 ${c.name}`}
+                          className="w-10 h-10 rounded-full hover:bg-emergency-container/50 text-on-surface-variant hover:text-emergency flex items-center justify-center transition-colors"
+                        >
+                          <Icon name="delete" className="text-[19px]" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                    <a
-                      href={`tel:${c.phone.replace(/\s+/g, '')}`}
-                      onClick={() => onShowToast(`準備撥打給 ${c.title}`)}
-                      aria-label={`撥打給${c.title}`}
-                      className="w-11 h-11 rounded-full bg-primary-container text-primary flex items-center justify-center shrink-0 hover:bg-secondary-container transition-colors"
-                    >
-                      <Icon name="call" className="text-[20px]" aria-hidden="true" />
-                    </a>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </section>
 
             {/* 附近醫院、駐外館處兩個入口 */}
@@ -425,8 +622,8 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
         </div>
       )}
 
-      {/* Share Location Sheet */}
-      {activeSheet === 'share' && (
+      {/* Share Location SMS Fallback Sheet */}
+      {activeSheet === 'share' && shareText && (
         <div
           role="dialog"
           aria-modal="true"
@@ -436,7 +633,7 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
           <div className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]">
             <div className="flex items-center justify-between">
               <h2 className="font-headline text-[18px] font-bold text-on-surface">
-                傳送位置給緊急聯絡人
+                透過簡訊傳送目前位置
               </h2>
               <button
                 type="button"
@@ -447,32 +644,111 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
                 <Icon name="close" className="text-[20px]" />
               </button>
             </div>
-            <div className="rounded-md bg-surface-container-low border border-outline-variant p-3 text-[13px] text-on-surface">
-              {isAuthenticated
-                ? `位置訊息：「我目前在 ${address}（${coords}）${userPolicy?.policyNumber ? `，保單號 ${userPolicy.policyNumber}` : ''}。」`
-                : `位置訊息：「我目前在 ${address}（${coords}）。」`}
+            <div className="rounded-md bg-surface-container-low border border-outline-variant p-3 text-[12px] text-on-surface whitespace-pre-line">
+              {shareText}
             </div>
             <div className="flex flex-col gap-2">
-              {EMERGENCY_CONTACTS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveSheet(null);
-                    onShowToast(
-                      isAuthenticated
-                        ? `已將目前位置與保單號傳送給 ${c.title}`
-                        : `已將目前位置傳送給 ${c.title}`
-                    );
-                  }}
-                  className="w-full p-3.5 rounded-lg bg-primary-container text-on-primary-container font-label text-[14px] font-semibold flex items-center justify-between hover:bg-secondary-container transition-colors"
+              {emergencyContacts.length > 0 ? (
+                emergencyContacts.map((c) => (
+                  <a
+                    key={c.id}
+                    href={`sms:${c.phone.replace(/\s+/g, '')}?body=${encodeURIComponent(shareText)}`}
+                    onClick={() => setActiveSheet(null)}
+                    className="w-full p-3.5 rounded-lg bg-primary-container text-on-primary-container font-label text-[14px] font-semibold flex items-center justify-between hover:bg-secondary-container transition-colors"
+                  >
+                    <span>
+                      開啟簡訊傳給 {c.name}（{c.phone}）
+                    </span>
+                    <Icon name="sms" className="text-[20px]" />
+                  </a>
+                ))
+              ) : (
+                <a
+                  href={`sms:?body=${encodeURIComponent(shareText)}`}
+                  onClick={() => setActiveSheet(null)}
+                  className="w-full p-3.5 rounded-lg bg-primary text-on-primary font-label text-[14px] font-semibold flex items-center justify-between hover:opacity-95 transition-opacity"
                 >
-                  <span>傳送給 {c.title}</span>
-                  <Icon name="send" className="text-[20px]" />
-                </button>
-              ))}
+                  <span>開啟簡訊 App 傳送位置</span>
+                  <Icon name="sms" className="text-[20px]" />
+                </a>
+              )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Add Emergency Contact Sheet */}
+      {activeSheet === 'add-contact' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="新增緊急聯絡人"
+          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <form
+            onSubmit={(e) => void handleSaveContact(e)}
+            className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-[18px] font-bold text-on-surface">
+                新增緊急聯絡人
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveSheet(null)}
+                aria-label="關閉"
+                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+              >
+                <Icon name="close" className="text-[20px]" />
+              </button>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                姓名
+              </label>
+              <input
+                type="text"
+                required
+                value={contactName}
+                onChange={(e) => setContactName(e.target.value)}
+                placeholder="例如：林媽媽"
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                電話號碼
+              </label>
+              <input
+                type="tel"
+                required
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="例如：+886912345678"
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="font-label text-[12px] font-medium text-on-surface-variant">
+                關係（選填）
+              </label>
+              <input
+                type="text"
+                value={contactRelation}
+                onChange={(e) => setContactRelation(e.target.value)}
+                placeholder="例如：母親、配偶、同行旅伴"
+                className="w-full rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+              />
+            </div>
+            {contactError && <p className="text-[12px] text-emergency">{contactError}</p>}
+            <button
+              type="submit"
+              disabled={savingContact}
+              className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 disabled:opacity-50"
+            >
+              {savingContact ? '儲存中…' : '新增聯絡人'}
+            </button>
+          </form>
         </div>
       )}
 

@@ -9,6 +9,7 @@ export type AppScreen =
   | 'claim-prep'
   | 'sos'
   | 'daily-checkin'
+  | 'credit-cards'
   | 'settings';
 
 export type CoverageCategory =
@@ -80,6 +81,7 @@ export interface CreateFlightInput {
 export interface UserPolicy {
   id: string;
   tripId: string;
+  tiiProductId?: string;
   planId: string;
   policyNumber: string;
   insurerCode: string;
@@ -310,10 +312,9 @@ export interface AuthUser {
 export interface CreateUserPolicyInput {
   tripId: string | null;
   tiiProductId: string;
-  policyNo: string;
+  policyNo?: string;
   startAt: string; // YYYY-MM-DD
   endAt: string; // YYYY-MM-DD
-  purchasedAt?: string; // YYYY-MM-DD
 }
 
 export interface DbIncident {
@@ -360,6 +361,36 @@ export interface CreateIncidentInput {
   item: string;
   occurredAt: string; // YYYY-MM-DD or ISO
   delayHours?: number | null;
+}
+
+export interface DbCreditCardOption {
+  id: string;
+  bankName: string;
+  cardName: string;
+}
+
+export interface DbCardCoverage {
+  id: string;
+  cardId: string;
+  title: string;
+  summary: string;
+}
+
+export interface UserCardItem {
+  id: string;
+  cardId: string;
+  bankName: string;
+  cardName: string;
+  activeForTrip: boolean;
+  coverages: DbCardCoverage[];
+}
+
+export interface DbEmergencyContact {
+  id: string;
+  trip_id: string;
+  name: string;
+  phone: string;
+  relation: string | null;
 }
 
 export interface AvatarOption {

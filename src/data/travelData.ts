@@ -724,9 +724,15 @@ export function formatShortDate(isoDate: string): string {
 }
 
 export function formatEvidenceTimestamp(iso: string): string {
-  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
-  if (!match) return iso;
-  return `${Number(match[2])}/${Number(match[3])} ${match[4]}:${match[5]}`;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString('zh-TW', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 export function formatEvidenceMeta(file: EvidenceFile): string {
