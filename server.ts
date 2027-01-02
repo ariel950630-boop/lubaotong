@@ -43,6 +43,95 @@ function getSupabaseClient(): SupabaseClient | null {
   return createClient(url, key);
 }
 
+const rateLimitBuckets = new Map<string, number[]>();
+
+function enforceRateLimit(
+  res: express.Response,
+  bucketKey: string,
+  limit: number,
+  windowMs: number
+): boolean {
+  const now = Date.now();
+  const prev = rateLimitBuckets.get(bucketKey) ?? [];
+  const active = prev.filter((ts) => now - ts < windowMs);
+  if (active.length >= limit) {
+    rateLimitBuckets.set(bucketKey, active);
+    res.status(429).json({ error: '使用太頻繁，請稍後再試' });
+    return false;
+  }
+  active.push(now);
+  rateLimitBuckets.set(bucketKey, active);
+  return true;
+}
+
+async function authenticateRequest(
+  req: express.Request,
+  res: express.Response
+): Promise<{ userId: string; authHeader: string } | null> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: '請先登入後再使用此功能。' });
+    return null;
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    res.status(401).json({ error: '請先登入後再使用此功能。' });
+    return null;
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    res.status(503).json({
+      error: '尚未設定 Supabase 環境變數，無法驗證登入狀態。',
+    });
+    return null;
+  }
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser(token);
+  if (error || !user) {
+    res.status(401).json({ error: '登入狀態已失效，請重新登入。' });
+    return null;
+  }
+
+  return { userId: user.id, authHeader };
+}
+
+function isDomesticDestination(destination: string): boolean {
+  const d = destination.trim();
+  if (!d) return false;
+  const domesticKeywords = [
+    '台灣',
+    '臺灣',
+    '台北',
+    '臺北',
+    '新北',
+    '桃園',
+    '台中',
+    '臺中',
+    '台南',
+    '臺南',
+    '高雄',
+    '花蓮',
+    '台東',
+    '臺東',
+    '宜蘭',
+    '澎湖',
+    '金門',
+    '馬祖',
+    '綠島',
+    '蘭嶼',
+    '小琉球',
+    '墾丁',
+    '國內',
+    'taiwan',
+  ];
+  const lower = d.toLowerCase();
+  return domesticKeywords.some((kw) => lower.includes(kw));
+}
+
 async function embedQuestion(question: string, apiKey: string): Promise<number[]> {
   const res = await fetch(
     'https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent',
@@ -80,6 +169,12 @@ let chatRequestSeq = 0;
 app.post('/api/chat', async (req, res) => {
   const reqLabel = `#${++chatRequestSeq}`;
   try {
+    const auth = await authenticateRequest(req, res);
+    if (!auth) return;
+
+    if (!enforceRateLimit(res, `chat_min:${auth.userId}`, 5, 60 * 1000)) return;
+    if (!enforceRateLimit(res, `chat_day:${auth.userId}`, 50, 24 * 60 * 60 * 1000)) return;
+
     const { message, history = [], product_ids } = req.body as {
       message?: string;
       history?: Array<{ role: 'user' | 'assistant'; text: string }>;
@@ -280,6 +375,11 @@ app.post('/api/chat', async (req, res) => {
 
 app.post('/api/recommend', async (req, res) => {
   try {
+    const auth = await authenticateRequest(req, res);
+    if (!auth) return;
+
+    if (!enforceRateLimit(res, `recommend_min:${auth.userId}`, 3, 60 * 1000)) return;
+
     const {
       destination = '日本',
       days = 5,
@@ -302,20 +402,78 @@ app.post('/api/recommend', async (req, res) => {
       return;
     }
 
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      res.status(503).json({
+        error: '尚未設定 Supabase 環境變數，無法讀取保單資料庫。',
+      });
+      return;
+    }
+
+    const { data: policyRows, error: policyErr } = await supabase
+      .from('current_policies')
+      .select('tii_product_id, company_name, name_raw, category')
+      .limit(40);
+
+    if (policyErr) {
+      res.status(502).json({ error: `讀取保單資料庫失敗：${policyErr.message}` });
+      return;
+    }
+
+    const domesticTrip = isDomesticDestination(destination);
+    const eligiblePolicies = (policyRows ?? []).filter((p) => {
+      if (!domesticTrip && String(p.name_raw || '').includes('國內')) {
+        return false;
+      }
+      return true;
+    });
+
+    if (eligiblePolicies.length === 0) {
+      res.status(404).json({ error: '目前找不到符合目的地條件的保單資料。' });
+      return;
+    }
+
+    const candidatePolicies = eligiblePolicies.slice(0, 12);
+    const candidateIds = candidatePolicies.map((p) => p.tii_product_id);
+
+    const { data: coverageRows } = await supabase
+      .from('coverages')
+      .select('tii_product_id, item, threshold_hours, notice_days')
+      .in('tii_product_id', candidateIds);
+
+    const covMap = new Map<string, string[]>();
+    for (const c of coverageRows ?? []) {
+      const list = covMap.get(c.tii_product_id) ?? [];
+      const thresholdText =
+        c.threshold_hours !== null && c.threshold_hours !== undefined
+          ? `(${c.threshold_hours}小時門檻)`
+          : '';
+      list.push(`${c.item}${thresholdText}`);
+      covMap.set(c.tii_product_id, list);
+    }
+
+    const policyListText = candidatePolicies
+      .map((p, idx) => {
+        const items = (covMap.get(p.tii_product_id) ?? []).slice(0, 6).join('、') || '一般旅遊保障';
+        return `${idx + 1}. id: "${p.tii_product_id}" — ${p.company_name} ${p.name_raw}（保障項目：${items}）`;
+      })
+      .join('\n');
+
     const prompt = `旅客條件：前往 ${destination} ${days} 天、預算 ${budget} 元、優先需求為「${priority}」、${
-      hasCreditCardCoverage ? '信用卡已包含基礎行李延誤保障' : '無額外信用卡不便險保障'
+      hasCreditCardCoverage ? '信用卡已包含基礎不便險保障' : '無額外信用卡不便險保障'
     }。
-請針對以下 3 張台灣旅平險方案排序並撰寫每張的「推薦原因（insight，35~55字）」：
-1. id: "fubon-b" — 富邦產險 快樂旅平險 乙方案（5天保費 $485、班機延誤4小時定額賠2,000元、海外突發疾病醫療100萬元、行程更改實支實付8,000元）
-2. id: "cathay-a" — 國泰產險 享樂遊 甲方案（5天保費 $420、班機延誤4小時定額賠1,000元、海外突發疾病醫療50萬元、行李損失最高賠6,000元）
-3. id: "tokio-a" — 新安東京海上 安心出國趣 甲方案（5天保費 $360、班機延誤4小時定額賠1,000元、海外急難救助含醫療專機、含100萬個人責任險）`;
+請從以下台灣旅平險保單中挑選最適合的 3 張（只能從下列 id 中選擇，不能捏造 id）進行排序，並撰寫每張的簡短副標（subtitle，15字內）與推薦原因（insight，35~55字）：
+${policyListText}`;
 
     const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-3.6-flash',
       input: prompt,
       store: false,
+      generation_config: {
+        thinking_level: 'minimal',
+      },
       system_instruction:
-        '你是「旅保通」的旅遊保險精選顧問，請根據旅客條件對 3 張保單進行最適合的排序（最符合者排第一）並以繁體中文撰寫精準的個人化建議。',
+        '你是「旅保通」的旅遊保險精選顧問，請根據旅客條件從提供的真實保單中挑選最適合的 3 張進行排序（最符合者排第一），並以繁體中文撰寫精準的個人化建議。不得捏造未列出的保單金額或條款。',
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -634,6 +792,11 @@ function extractAirlineName(raw: TdxScheduleRaw['AirlineName'], fallbackCode: st
 
 app.get('/api/flights/search', async (req, res) => {
   try {
+    const auth = await authenticateRequest(req, res);
+    if (!auth) return;
+
+    if (!enforceRateLimit(res, `flights_search:${auth.userId}`, 10, 60 * 1000)) return;
+
     const date = typeof req.query.date === 'string' ? req.query.date.trim() : '';
     const from = (typeof req.query.from === 'string' ? req.query.from.trim() : 'TPE').toUpperCase();
     const to = (typeof req.query.to === 'string' ? req.query.to.trim() : '').toUpperCase();
@@ -860,13 +1023,12 @@ function splitFlightCode(flightNo: string): { airlineId: string; flightNumber: s
 
 app.post('/api/flights/:flightId/refresh', async (req, res) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: '請先登入後再更新航班狀態。' });
-      return;
-    }
+    const auth = await authenticateRequest(req, res);
+    if (!auth) return;
 
-    const userSupabase = getUserSupabaseClient(authHeader);
+    if (!enforceRateLimit(res, `flights_refresh:${auth.userId}`, 10, 60 * 1000)) return;
+
+    const userSupabase = getUserSupabaseClient(auth.authHeader);
     if (!userSupabase) {
       res.status(503).json({
         error: '尚未設定 Supabase 環境變數，無法存取航班資料。',
@@ -1105,6 +1267,11 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    app.get('/sw.js', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(distPath, 'sw.js'));
+    });
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));

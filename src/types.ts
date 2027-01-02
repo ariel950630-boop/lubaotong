@@ -108,7 +108,6 @@ export interface CreditCard {
   bankCode: string;
   bankName: string;
   cardName: string;
-  lastFour: string;
   coveredCategories: CoverageCategory[];
   flightDelayRule: string;
   baggageDelayRule: string;
@@ -120,6 +119,7 @@ export type CheckinStatus = 'safe' | 'unwell' | 'need_help';
 export interface DailyCheckin {
   id: string;
   tripId: string;
+  userId?: string;
   date: string; // YYYY-MM-DD
   checkedAt: string; // ISO timestamp
   status: CheckinStatus;

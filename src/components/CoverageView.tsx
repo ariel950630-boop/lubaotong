@@ -5,6 +5,8 @@ import {
   formatThresholdText,
   getCategoryIcon,
   isCoverageCategory,
+  isDomesticDestination,
+  isDomesticPolicy,
 } from '../services/policyService';
 import {
   COVERAGE_CATEGORY_LABELS,
@@ -93,16 +95,24 @@ export const CoverageView: React.FC<CoverageViewProps> = ({
     return map;
   }, [catalog?.coverageItemRefs]);
 
+  const isAbroadTrip = Boolean(trip?.destination && !isDomesticDestination(trip.destination));
+
   const filteredCatalogPolicies = useMemo(() => {
     const q = policySearch.trim().toLowerCase();
-    return (catalog?.policies ?? []).filter((p) => {
+    const list = (catalog?.policies ?? []).filter((p) => {
       if (!q) return true;
       return (
         p.company_name.toLowerCase().includes(q) ||
         p.name_raw.toLowerCase().includes(q)
       );
     });
-  }, [catalog?.policies, policySearch]);
+    if (!isAbroadTrip) return list;
+    return [...list].sort((a, b) => {
+      const aDom = isDomesticPolicy(a.name_raw) ? 1 : 0;
+      const bDom = isDomesticPolicy(b.name_raw) ? 1 : 0;
+      return aDom - bDom;
+    });
+  }, [catalog?.policies, policySearch, isAbroadTrip]);
 
   const getCoverageTitle = (cov: DbCoverage): string => {
     return cov.item || (cov.item_code ? itemNameByCode.get(cov.item_code) : undefined) || '保障項目';
@@ -402,11 +412,25 @@ export const CoverageView: React.FC<CoverageViewProps> = ({
                     </div>
                     <div className="flex flex-col gap-0.5">
                       <span className="font-label text-[11px] text-on-surface-variant">緊急聯絡電話</span>
-                      <span className="font-mono text-[13px] text-on-surface tabular-nums">
-                        {activeUserPolicy.emergencyHotline ||
+                      {(() => {
+                        const hotline = (
+                          activeUserPolicy.emergencyHotline ||
                           matchedCatalogPolicy?.company?.emergency_phone ||
-                          '—'}
-                      </span>
+                          ''
+                        ).trim();
+                        return hotline ? (
+                          <a
+                            href={`tel:${hotline.replace(/\s+/g, '')}`}
+                            className="font-mono text-[13px] text-primary hover:underline tabular-nums"
+                          >
+                            {hotline}
+                          </a>
+                        ) : (
+                          <span className="font-body text-[12px] text-on-surface-variant">
+                            請查看保單上的 24 小時救援專線
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -763,6 +787,7 @@ export const CoverageView: React.FC<CoverageViewProps> = ({
                 {filteredCatalogPolicies.map((p) => (
                   <option key={p.tii_product_id} value={p.tii_product_id}>
                     {p.company_name}｜{p.name_raw}
+                    {isAbroadTrip && isDomesticPolicy(p.name_raw) ? '（國內旅遊適用）' : ''}
                   </option>
                 ))}
               </select>

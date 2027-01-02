@@ -19,6 +19,7 @@ function mapCheckinRow(row: DbDailyCheckinRow): DailyCheckin {
   return {
     id: row.id,
     tripId: row.trip_id,
+    userId: row.user_id,
     date: row.local_date,
     checkedAt: row.created_at,
     status: row.status,

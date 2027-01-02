@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   formatEvidenceTimestamp,
   formatTripDatesRange,
-  INITIAL_NOTIFICATIONS,
 } from '../data/travelData';
 import { getNoticeDeadlineInfo } from '../services/incidentService';
 import { searchFlightSchedules } from '../services/tripService';
@@ -29,9 +28,57 @@ import {
   type PolicyCatalogData,
   type Trip,
   type UserPolicy,
+  type UserSettings,
 } from '../types';
 import { AvatarImg } from './ResilientImage';
 import { Icon } from './Icon';
+
+function inferTimezoneFromDestination(destination: string): string | null {
+  const d = destination.trim().toLowerCase();
+  if (!d) return null;
+  if (
+    ['日本', '東京', '大阪', '京都', '沖繩', '北海道', '札幌', '福岡', '名古屋', '成田', '羽田'].some(
+      (kw) => d.includes(kw)
+    )
+  ) {
+    return 'Asia/Tokyo';
+  }
+  if (['韓國', '首爾', '釜山', '濟州', '仁川'].some((kw) => d.includes(kw))) {
+    return 'Asia/Seoul';
+  }
+  if (['香港', '澳門'].some((kw) => d.includes(kw))) {
+    return 'Asia/Hong_Kong';
+  }
+  if (['泰國', '曼谷', '清邁', '普吉'].some((kw) => d.includes(kw))) {
+    return 'Asia/Bangkok';
+  }
+  if (d.includes('新加坡')) {
+    return 'Asia/Singapore';
+  }
+  if (
+    ['美國西岸', '美西', '洛杉磯', '舊金山', '西雅圖', '溫哥華'].some((kw) => d.includes(kw))
+  ) {
+    return 'America/Los_Angeles';
+  }
+  if (['英國', '倫敦'].some((kw) => d.includes(kw))) {
+    return 'Europe/London';
+  }
+  if (['台灣', '臺灣', '台北', '臺北', '高雄', '台中', '台南', '澎湖', '金門'].some((kw) => d.includes(kw))) {
+    return 'Asia/Taipei';
+  }
+  return null;
+}
+
+const COMMON_TRIP_TIMEZONES = [
+  { tz: 'Asia/Tokyo', label: 'Asia/Tokyo（日本）' },
+  { tz: 'Asia/Seoul', label: 'Asia/Seoul（韓國）' },
+  { tz: 'Asia/Hong_Kong', label: 'Asia/Hong_Kong（香港）' },
+  { tz: 'Asia/Bangkok', label: 'Asia/Bangkok（泰國）' },
+  { tz: 'Asia/Singapore', label: 'Asia/Singapore（新加坡）' },
+  { tz: 'America/Los_Angeles', label: 'America/Los_Angeles（美國西岸）' },
+  { tz: 'Europe/London', label: 'Europe/London（英國）' },
+  { tz: 'Asia/Taipei', label: 'Asia/Taipei（台灣）' },
+];
 
 const FLIGHT_LEG_OPTIONS = ['去程', '回程', '轉機'];
 
@@ -168,6 +215,7 @@ interface HomeViewProps {
   onOpenIncident: (incidentId: string) => void;
   onCreateClaimFromFlight: (preset: CreateIncidentPreset) => void;
   dailyCheckins: DailyCheckin[];
+  userSettings: UserSettings;
   companions: Companion[];
   coverageItems: CoverageItem[];
   onNavigate: (screen: AppScreen) => void;
@@ -201,13 +249,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenIncident,
   onCreateClaimFromFlight,
   dailyCheckins,
+  userSettings,
   companions,
   coverageItems,
   onNavigate,
   requireAuth,
   onShowToast,
 }) => {
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
   const [showNotifModal, setShowNotifModal] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showOfflineCardModal, setShowOfflineCardModal] = useState(false);
@@ -217,7 +266,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [tripDestination, setTripDestination] = useState('');
   const [tripStartDate, setTripStartDate] = useState('');
   const [tripEndDate, setTripEndDate] = useState('');
-  const [tripTimezone, setTripTimezone] = useState('Asia/Tokyo');
+  const [tripTimezone, setTripTimezone] = useState('');
   const [tripSubmitting, setTripSubmitting] = useState(false);
   const [tripFormError, setTripFormError] = useState<string | null>(null);
 
@@ -273,12 +322,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [joiningTrip, setJoiningTrip] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
 
-  const unreadCount = notifications.filter((n) => n.unread).length;
   const coveredCount = coverageItems.filter((c) => c.covered).length;
-
-  const handleMarkAllRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-  };
 
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -390,6 +434,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
       setTripFormError('請填寫目的地與出發／回程日期');
       return;
     }
+    if (!tripTimezone.trim()) {
+      setTripFormError('請選擇或輸入目的地時區');
+      return;
+    }
     if (tripEndDate < tripStartDate) {
       setTripFormError('回程日期不能早於出發日期');
       return;
@@ -401,11 +449,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
         destination: tripDestination.trim(),
         startDate: tripStartDate,
         endDate: tripEndDate,
-        timezone: tripTimezone.trim() || 'Asia/Tokyo',
+        timezone: tripTimezone.trim(),
       });
       setTripDestination('');
       setTripStartDate('');
       setTripEndDate('');
+      setTripTimezone('');
       setShowAddTripModal(false);
     } catch (err) {
       setTripFormError(err instanceof Error ? err.message : '新增旅程失敗，請稍後再試');
@@ -675,6 +724,131 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
 
     return best;
+  };
+
+  const notifications = (() => {
+    if (!isAuthenticated) return [];
+    const list: Array<{
+      id: string;
+      title: string;
+      body: string;
+      time: string;
+      unread: boolean;
+      onClick: () => void;
+    }> = [];
+
+    const tz = trip?.timezone || 'Asia/Taipei';
+    const todayInTz = new Date().toLocaleDateString('en-CA', { timeZone: tz });
+    const nowTimeInTz = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date());
+
+    // 1. 旅程期間、已過提醒時間、今天還沒回報平安
+    if (
+      trip &&
+      todayInTz >= trip.startDate &&
+      todayInTz <= trip.endDate &&
+      userSettings.reminderFrequency !== 'off' &&
+      nowTimeInTz >= (userSettings.reminderTime || '20:00') &&
+      !dailyCheckins.some(
+        (c) => c.date === todayInTz && (!c.userId || c.userId === authUser?.id)
+      )
+    ) {
+      const id = `checkin-${todayInTz}`;
+      list.push({
+        id,
+        title: '今天還沒回報平安',
+        body: '點擊前往每日關懷完成今天的平安回報',
+        time: userSettings.reminderTime || '20:00',
+        unread: !readNotifIds.includes(id),
+        onClick: () => {
+          setShowNotifModal(false);
+          onNavigate('daily-checkin');
+        },
+      });
+    }
+
+    // 2. 理賠案件「準備中」、通知期限在 3 天內
+    for (const inc of incidents) {
+      if (inc.status !== '準備中') continue;
+      const info = getNoticeDeadlineInfo(inc.notice_deadline);
+      if (!info || info.daysLeft > 3) continue;
+      const id = `incident-${inc.id}`;
+      list.push({
+        id,
+        title:
+          info.daysLeft < 0
+            ? `「${inc.item}」已超過通知期限`
+            : `「${inc.item}」通知期限剩 ${info.daysLeft} 天`,
+        body: '請盡快備齊文件並向保險公司通知或送出申請',
+        time: inc.notice_deadline?.slice(0, 10) || '',
+        unread: !readNotifIds.includes(id),
+        onClick: () => {
+          setShowNotifModal(false);
+          onOpenIncident(inc.id);
+        },
+      });
+    }
+
+    // 3. 同行旅伴今天回報「需要協助」或「不舒服」
+    for (const c of dailyCheckins) {
+      if (c.date !== todayInTz) continue;
+      if (!c.userId || c.userId === authUser?.id) continue;
+      if (c.status !== 'need_help' && c.status !== 'unwell') continue;
+      const compName = companions.find((comp) => comp.id === c.userId)?.name || '同行旅伴';
+      const id = `companion-${c.id}-${c.status}`;
+      list.push({
+        id,
+        title:
+          c.status === 'need_help'
+            ? `${compName}回報需要協助`
+            : `${compName}更新了回報`,
+        body:
+          c.status === 'need_help'
+            ? '點擊前往每日關懷查看位置與即時狀態'
+            : '對方回報身體不舒服，點擊前往每日關懷查看詳情',
+        time: c.checkedAt ? formatEvidenceTimestamp(c.checkedAt) : '',
+        unread: !readNotifIds.includes(id),
+        onClick: () => {
+          setShowNotifModal(false);
+          onNavigate('daily-checkin');
+        },
+      });
+    }
+
+    // 4. 航班狀態是延誤或取消
+    for (const f of flights) {
+      if (f.status !== '延誤' && f.status !== '取消') continue;
+      const mins = getFlightDelayMinutes(f);
+      const dur = formatDelayDuration(mins);
+      const id = `flight-${f.id}-${f.status}-${mins ?? 0}`;
+      list.push({
+        id,
+        title:
+          f.status === '取消'
+            ? `${f.flightCode} 航班已取消`
+            : dur
+              ? `${f.flightCode} 延誤 ${dur}`
+              : `${f.flightCode} 航班延誤`,
+        body: '查看航班卡片的延誤提醒與理賠門檻',
+        time: f.flightDate,
+        unread: !readNotifIds.includes(id),
+        onClick: () => {
+          setShowNotifModal(false);
+        },
+      });
+    }
+
+    return list;
+  })();
+
+  const unreadCount = notifications.filter((n) => n.unread).length;
+
+  const handleMarkAllRead = () => {
+    setReadNotifIds((prev) => Array.from(new Set([...prev, ...notifications.map((n) => n.id)])));
   };
 
   const tripDates = trip ? formatTripDatesRange(trip) : '';
@@ -1541,18 +1715,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             </div>
             <div className="flex flex-col divide-y divide-outline-variant max-h-[60vh] overflow-y-auto">
-              {notifications.map((n) => (
-                <div key={n.id} className="py-3 flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-title text-[14px] font-semibold text-on-surface flex items-center gap-1.5">
-                      {n.unread && <span className="w-2 h-2 rounded-full bg-warning shrink-0" />}
-                      {n.title}
-                    </span>
-                    <span className="text-[11px] text-on-surface-variant shrink-0">{n.time}</span>
-                  </div>
-                  <p className="text-[13px] text-on-surface-variant leading-relaxed">{n.body}</p>
-                </div>
-              ))}
+              {notifications.length === 0 ? (
+                <p className="py-8 text-center text-[13px] text-on-surface-variant">
+                  目前沒有通知
+                </p>
+              ) : (
+                notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={n.onClick}
+                    className="py-3 flex flex-col gap-1 text-left hover:bg-surface-container-low px-2 rounded-md transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="font-title text-[14px] font-semibold text-on-surface flex items-center gap-1.5">
+                        {n.unread && <span className="w-2 h-2 rounded-full bg-warning shrink-0" />}
+                        {n.title}
+                      </span>
+                      <span className="text-[11px] text-on-surface-variant shrink-0">{n.time}</span>
+                    </div>
+                    <p className="text-[13px] text-on-surface-variant leading-relaxed">{n.body}</p>
+                  </button>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -1697,8 +1882,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     {userPolicy.emergencyHotline}
                   </a>
                 ) : (
-                  <span className="font-title text-[18px] font-semibold text-on-surface-variant">
-                    未填寫
+                  <span className="font-title text-[16px] font-semibold text-on-surface-variant">
+                    請查看保單上的 24 小時救援專線
                   </span>
                 )}
               </div>
@@ -1782,8 +1967,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   type="text"
                   required
                   value={tripDestination}
-                  onChange={(e) => setTripDestination(e.target.value)}
-                  placeholder="例如：日本東京"
+                  onChange={(e) => {
+                    const nextDest = e.target.value;
+                    setTripDestination(nextDest);
+                    const matchedTz = inferTimezoneFromDestination(nextDest);
+                    if (matchedTz) {
+                      setTripTimezone(matchedTz);
+                    }
+                  }}
+                  placeholder="例如：日本東京、韓國首爾、泰國曼谷"
                   className="rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
                 />
               </div>
@@ -1810,14 +2002,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-[12px] font-medium text-on-surface-variant">時區</label>
+                <label className="text-[12px] font-medium text-on-surface-variant">
+                  時區（依目的地自動帶入，可自行選擇）
+                </label>
                 <input
                   type="text"
+                  list="trip-timezone-options"
+                  required
                   value={tripTimezone}
                   onChange={(e) => setTripTimezone(e.target.value)}
-                  placeholder="Asia/Tokyo"
+                  placeholder="請選擇或輸入時區，例如 Asia/Tokyo"
                   className="rounded-md border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
                 />
+                <datalist id="trip-timezone-options">
+                  {COMMON_TRIP_TIMEZONES.map((opt) => (
+                    <option key={opt.tz} value={opt.tz}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </datalist>
               </div>
               {tripFormError && (
                 <p className="text-[12px] text-emergency">{tripFormError}</p>

@@ -24,6 +24,43 @@ export function isCoverageCategory(value: string | null | undefined): value is C
   return Boolean(value && (COVERAGE_CATEGORIES as string[]).includes(value));
 }
 
+const DOMESTIC_DESTINATION_KEYWORDS = [
+  '台灣',
+  '臺灣',
+  '台北',
+  '臺北',
+  '新北',
+  '桃園',
+  '台中',
+  '臺中',
+  '台南',
+  '臺南',
+  '高雄',
+  '花蓮',
+  '台東',
+  '臺東',
+  '宜蘭',
+  '澎湖',
+  '金門',
+  '馬祖',
+  '綠島',
+  '蘭嶼',
+  '小琉球',
+  '墾丁',
+  '國內',
+  'taiwan',
+];
+
+export function isDomesticDestination(destination: string | undefined | null): boolean {
+  const lower = (destination || '').trim().toLowerCase();
+  if (!lower) return false;
+  return DOMESTIC_DESTINATION_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
+export function isDomesticPolicy(nameRaw: string | undefined | null): boolean {
+  return String(nameRaw || '').includes('國內');
+}
+
 export function getCategoryIcon(category: CoverageCategory | string | null | undefined): string {
   switch (category) {
     case 'travel_accident':

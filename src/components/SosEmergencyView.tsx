@@ -196,6 +196,24 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
     }
   };
 
+  const isJapanTrip = Boolean(
+    trip?.destination &&
+      [
+        '日本',
+        '東京',
+        '大阪',
+        '京都',
+        '沖繩',
+        '北海道',
+        '札幌',
+        '福岡',
+        '名古屋',
+        '成田',
+        '羽田',
+        '關西',
+      ].some((kw) => trip.destination.includes(kw))
+  );
+
   const filteredPhrases =
     phraseFilter === '全部'
       ? PHRASE_CARDS
@@ -464,72 +482,113 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
               )}
             </section>
 
-            {/* 附近醫院、駐外館處兩個入口 */}
-            <section aria-label="離線救援資源" className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setActiveSheet('hospitals')}
-                className="text-left bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-2 hover:border-secondary transition-colors"
-              >
-                <div className="flex items-center justify-between w-full">
-                  <span className="w-10 h-10 rounded-md bg-primary-container text-primary flex items-center justify-center">
-                    <Icon name="local_hospital" className="text-[22px]" aria-hidden="true" />
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label text-[11px] font-medium">
-                    可離線使用
-                  </span>
-                </div>
-                <span className="font-title text-[15px] font-semibold text-on-surface">
-                  附近醫院
-                </span>
-                <span className="font-body text-[12px] text-on-surface-variant">
-                  含中文門診資訊
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveSheet('embassy')}
-                className="text-left bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-2 hover:border-secondary transition-colors"
-              >
-                <div className="flex items-center justify-between w-full">
-                  <span className="w-10 h-10 rounded-md bg-primary-container text-primary flex items-center justify-center">
-                    <Icon name="account_balance" className="text-[22px]" aria-hidden="true" />
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label text-[11px] font-medium">
-                    可離線使用
-                  </span>
-                </div>
-                <span className="font-title text-[15px] font-semibold text-on-surface">
-                  駐外館處
-                </span>
-                <span className="font-body text-[12px] text-on-surface-variant">
-                  台北駐日經濟文化代表處
-                </span>
-              </button>
-            </section>
-
-            {/* 最下方多語溝通卡入口 */}
-            <button
-              type="button"
-              onClick={() => setActiveSheet('phrases')}
-              className="w-full text-left bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex items-center justify-between gap-3 hover:border-secondary transition-colors"
-            >
-              <div className="flex items-center gap-3">
-                <span className="w-10 h-10 rounded-md bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0">
-                  <Icon name="translate" className="text-[22px]" aria-hidden="true" />
-                </span>
-                <div className="flex flex-col">
+            {/* 附近醫院、駐外館處 或 外交部急難救助 */}
+            {isJapanTrip ? (
+              <section aria-label="離線救援資源" className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('hospitals')}
+                  className="text-left bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-2 hover:border-secondary transition-colors"
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <span className="w-10 h-10 rounded-md bg-primary-container text-primary flex items-center justify-center">
+                      <Icon name="local_hospital" className="text-[22px]" aria-hidden="true" />
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label text-[11px] font-medium">
+                      可離線使用
+                    </span>
+                  </div>
                   <span className="font-title text-[15px] font-semibold text-on-surface">
-                    多語溝通卡
+                    附近醫院
                   </span>
                   <span className="font-body text-[12px] text-on-surface-variant">
-                    日文 / 英文就醫與報案常用句
+                    含中文門診資訊
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('embassy')}
+                  className="text-left bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-2 hover:border-secondary transition-colors"
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <span className="w-10 h-10 rounded-md bg-primary-container text-primary flex items-center justify-center">
+                      <Icon name="account_balance" className="text-[22px]" aria-hidden="true" />
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-label text-[11px] font-medium">
+                      可離線使用
+                    </span>
+                  </div>
+                  <span className="font-title text-[15px] font-semibold text-on-surface">
+                    駐外館處
+                  </span>
+                  <span className="font-body text-[12px] text-on-surface-variant">
+                    台北駐日經濟文化代表處
+                  </span>
+                </button>
+              </section>
+            ) : (
+              <section
+                aria-label="外交部旅外國人急難救助"
+                className="bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex flex-col gap-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="w-10 h-10 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
+                    <Icon name="public" className="text-[22px]" aria-hidden="true" />
+                  </span>
+                  <div className="flex flex-col">
+                    <h3 className="font-title text-[15px] font-semibold text-on-surface">
+                      外交部旅外國人急難救助
+                    </h3>
+                    <p className="font-body text-[12px] text-on-surface-variant">
+                      全球免付費專線與駐外館處查詢
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <Icon name="chevron_right" className="text-[20px] text-on-surface-variant shrink-0" aria-hidden="true" />
-            </button>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <a
+                    href="tel:+886800085095"
+                    className="flex-1 py-2.5 px-3 rounded-md bg-emergency text-on-emergency font-label text-[13px] font-semibold text-center inline-flex items-center justify-center gap-1.5 hover:opacity-95"
+                  >
+                    <Icon name="call" className="text-[18px]" aria-hidden="true" />
+                    <span>急難救助專線 +886-800-085-095</span>
+                  </a>
+                  <a
+                    href="https://www.boca.gov.tw/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2.5 px-3 rounded-md bg-surface-container text-on-surface font-label text-[13px] font-semibold text-center inline-flex items-center justify-center gap-1 hover:bg-surface-container-high"
+                  >
+                    <span>外交部領事事務局</span>
+                    <Icon name="open_in_new" className="text-[16px]" aria-hidden="true" />
+                  </a>
+                </div>
+              </section>
+            )}
+
+            {/* 最下方多語溝通卡入口（僅日本目的地顯示） */}
+            {isJapanTrip && (
+              <button
+                type="button"
+                onClick={() => setActiveSheet('phrases')}
+                className="w-full text-left bg-surface rounded-lg p-4 border border-outline-variant shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex items-center justify-between gap-3 hover:border-secondary transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="w-10 h-10 rounded-md bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0">
+                    <Icon name="translate" className="text-[22px]" aria-hidden="true" />
+                  </span>
+                  <div className="flex flex-col">
+                    <span className="font-title text-[15px] font-semibold text-on-surface">
+                      多語溝通卡
+                    </span>
+                    <span className="font-body text-[12px] text-on-surface-variant">
+                      日文 / 英文就醫與報案常用句
+                    </span>
+                  </div>
+                </div>
+                <Icon name="chevron_right" className="text-[20px] text-on-surface-variant shrink-0" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </main>
@@ -566,7 +625,7 @@ export const SosEmergencyView: React.FC<SosEmergencyViewProps> = ({
                     {userPolicy?.insurerName || '保險公司'}海外急難救助專線
                   </span>
                   <span className="font-mono text-[20px] font-bold text-emergency tabular-nums">
-                    {userPolicy?.emergencyHotline || '尚未設定專線'}
+                    {userPolicy?.emergencyHotline || '請查看保單上的 24 小時救援專線'}
                   </span>
                   <span className="font-mono text-[13px] text-on-surface tabular-nums">
                     保單號：{userPolicy?.policyNumber || '尚未新增'}

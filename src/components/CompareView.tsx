@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   formatNoticeText,
   formatThresholdText,
+  isDomesticDestination,
+  isDomesticPolicy,
 } from '../services/policyService';
 import {
   COVERAGE_CATEGORIES,
@@ -15,6 +17,7 @@ import { Icon } from './Icon';
 
 interface CompareViewProps {
   catalog: PolicyCatalogData | null;
+  tripDestination?: string;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -26,6 +29,7 @@ interface CompareViewProps {
 
 export const CompareView: React.FC<CompareViewProps> = ({
   catalog,
+  tripDestination,
   loading,
   error,
   onRetry,
@@ -37,17 +41,23 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [activeTab, setActiveTab] = useState<CoverageCategory>('travel_accident');
   const [showCompareModal, setShowCompareModal] = useState(false);
 
+  const isAbroadTrip = Boolean(tripDestination && !isDomesticDestination(tripDestination));
   const policies = catalog?.policies ?? [];
   const selectedPolicies = policies.filter((p) => selectedIds.includes(p.tii_product_id));
 
-  // Order policies so matching category appears first when filtered
+  // Order policies: non-domestic first when abroad, then matching category first
   const orderedPolicies = useMemo(() => {
     return [...policies].sort((a, b) => {
+      if (isAbroadTrip) {
+        const aDom = isDomesticPolicy(a.name_raw) ? 1 : 0;
+        const bDom = isDomesticPolicy(b.name_raw) ? 1 : 0;
+        if (aDom !== bDom) return aDom - bDom;
+      }
       const aHas = a.category_codes?.includes(activeTab) ? 1 : 0;
       const bHas = b.category_codes?.includes(activeTab) ? 1 : 0;
       return bHas - aHas;
     });
-  }, [policies, activeTab]);
+  }, [policies, activeTab, isAbroadTrip]);
 
   // Unique coverage rows for side-by-side comparison, ordered by coverage_items.sort_order
   const comparisonRows = useMemo(() => {
@@ -210,6 +220,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           {policy.company?.kind && (
                             <span className="px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant text-[10px] font-medium">
                               {policy.company.kind}
+                            </span>
+                          )}
+                          {isAbroadTrip && isDomesticPolicy(policy.name_raw) && (
+                            <span className="px-1.5 py-0.5 rounded bg-warning-container text-on-warning-container text-[10px] font-medium">
+                              國內旅遊適用
                             </span>
                           )}
                         </span>
@@ -390,11 +405,25 @@ export const CompareView: React.FC<CompareViewProps> = ({
                   </tr>
                   <tr>
                     <td className="py-3 pr-3 text-on-surface-variant">緊急聯絡電話</td>
-                    {selectedPolicies.map((p) => (
-                      <td key={p.tii_product_id} className="py-3 px-3 text-on-surface tabular-nums">
-                        {p.company?.emergency_phone || '—'}
-                      </td>
-                    ))}
+                    {selectedPolicies.map((p) => {
+                      const hotline = p.company?.emergency_phone?.trim();
+                      return (
+                        <td key={p.tii_product_id} className="py-3 px-3 text-on-surface tabular-nums">
+                          {hotline ? (
+                            <a
+                              href={`tel:${hotline.replace(/\s+/g, '')}`}
+                              className="font-mono text-primary hover:underline"
+                            >
+                              {hotline}
+                            </a>
+                          ) : (
+                            <span className="text-[12px] text-on-surface-variant">
+                              請查看保單上的 24 小時救援專線
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                   {comparisonRows.map((row) => (
                     <tr key={row.key}>

@@ -3,11 +3,13 @@ import type { AppScreen } from '../types';
 import { Icon } from './Icon';
 
 interface LuggageCheckViewProps {
+  destination?: string;
   onNavigate: (screen: AppScreen) => void;
   onShowToast: (msg: string) => void;
 }
 
 export const LuggageCheckView: React.FC<LuggageCheckViewProps> = ({
+  destination,
   onNavigate,
   onShowToast,
 }) => {
@@ -120,7 +122,11 @@ export const LuggageCheckView: React.FC<LuggageCheckViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                onShowToast('太好了！行李確認完好，祝你東京旅程順利');
+                onShowToast(
+                  destination?.trim()
+                    ? `太好了！行李確認完好，祝你${destination.trim()}旅程順利`
+                    : '太好了！行李確認完好，祝你旅途順利'
+                );
                 onNavigate('home');
               }}
               className="py-4 min-h-[76px] rounded-lg bg-surface-container-low text-on-surface border border-outline-variant font-title text-[16px] font-semibold flex flex-col items-center justify-center gap-1 hover:bg-surface-container transition-colors duration-150"

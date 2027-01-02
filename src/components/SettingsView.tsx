@@ -1,6 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { formatEvidenceTimestamp, formatTripDatesRange } from '../data/travelData';
 import { AVATAR_OPTIONS, getAvatarOption } from '../services/authService';
+import {
+  getCurrentPushSubscription,
+  isIosNotStandalone,
+  isPushSupported,
+  sendTestPushNotification,
+  subscribeToPush,
+  unsubscribeFromPush,
+} from '../services/pushService';
 import {
   type AppScreen,
   type AuthUser,
@@ -35,9 +43,9 @@ interface SettingsViewProps {
 
 const FREQUENCY_OPTIONS: Array<{ value: ReminderFrequency; label: string; desc: string }> = [
   { value: 'off', label: '關閉', desc: '不主動發送每日關懷提醒' },
-  { value: 'daily', label: '每日一次', desc: '每天於指定時間提醒一次' },
-  { value: 'twice_daily', label: '每日兩次', desc: '早晚各提醒一次平安回報' },
-  { value: 'every_6h', label: '每 6 小時', desc: '適合獨旅或高風險行程' },
+  { value: 'daily', label: '每天一次', desc: '每天於指定時間提醒一次' },
+  { value: 'twice_daily', label: '每天兩次（間隔 12 小時）', desc: '早晚各提醒一次平安回報' },
+  { value: 'every_6h', label: '每 6 小時一次', desc: '適合獨旅或高風險行程' },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -76,6 +84,91 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [deleteStep, setDeleteStep] = useState<0 | 1 | 2>(0);
   const [deleting, setDeleting] = useState(false);
+
+  const [pushSupported] = useState(() => isPushSupported());
+  const [iosNeedsHomeScreen] = useState(() => isIosNotStandalone());
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'default'
+  );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushChecking, setPushChecking] = useState(true);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const syncPushState = async () => {
+      if (!pushSupported) {
+        if (active) setPushChecking(false);
+        return;
+      }
+      try {
+        const sub = await getCurrentPushSubscription();
+        if (active) {
+          setPushSubscribed(Boolean(sub));
+          if (typeof Notification !== 'undefined') {
+            setPushPermission(Notification.permission);
+          }
+        }
+      } catch {
+        // Ignore service worker readiness errors
+      } finally {
+        if (active) setPushChecking(false);
+      }
+    };
+    void syncPushState();
+    return () => {
+      active = false;
+    };
+  }, [pushSupported, authUser?.id]);
+
+  const handleEnablePush = async () => {
+    if (!authUser) {
+      onRequestLogin('登入後即可開啟推播通知。');
+      return;
+    }
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      await subscribeToPush();
+      setPushSubscribed(true);
+      if (typeof Notification !== 'undefined') {
+        setPushPermission(Notification.permission);
+      }
+      onShowToast('已開啟推播通知');
+    } catch (err) {
+      if (typeof Notification !== 'undefined') {
+        setPushPermission(Notification.permission);
+      }
+      setPushError(err instanceof Error ? err.message : '開啟推播通知失敗');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      await unsubscribeFromPush();
+      setPushSubscribed(false);
+      onShowToast('已關閉推播通知');
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : '關閉推播通知失敗');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushError(null);
+    try {
+      await sendTestPushNotification();
+      onShowToast('已發送測試通知');
+    } catch (err) {
+      setPushError(err instanceof Error ? err.message : '無法發送測試通知');
+    }
+  };
 
   const currentAvatar = getAvatarOption(authUser?.avatarId || AVATAR_OPTIONS[0].id);
 
@@ -361,7 +454,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     提醒時間
                   </label>
                   <span className="font-body text-[12px] text-on-surface-variant">
-                    依旅程時區（{trip?.timezone || '尚未設定'}）計算
+                    依行程目的地的當地時間提醒
                   </span>
                 </div>
                 <input
@@ -372,6 +465,90 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onChange={(e) => handleTimeChange(e.target.value)}
                   className="px-3 py-2 rounded-md bg-surface-container-low border border-outline-variant font-mono text-[14px] text-on-surface tabular-nums disabled:opacity-50 focus:outline-none focus:border-primary"
                 />
+              </div>
+
+              {/* 推播通知區塊 */}
+              <div className="pt-3 border-t border-outline-variant flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col">
+                    <span className="font-title text-[14px] font-semibold text-on-surface">
+                      推播通知
+                    </span>
+                    <span className="font-body text-[12px] text-on-surface-variant">
+                      平安回報與理賠期限提醒
+                    </span>
+                  </div>
+                  {pushSupported && !iosNeedsHomeScreen && pushPermission !== 'denied' && (
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                        pushSubscribed
+                          ? 'bg-secondary-container text-on-secondary-container'
+                          : 'bg-surface-container text-on-surface-variant'
+                      }`}
+                    >
+                      {pushChecking ? '檢查中…' : pushSubscribed ? '已開啟' : '未開啟'}
+                    </span>
+                  )}
+                </div>
+
+                {!pushSupported ? (
+                  <p className="text-[12px] text-on-surface-variant bg-surface-container-low rounded-md px-3 py-2.5">
+                    這個瀏覽器不支援推播通知
+                  </p>
+                ) : iosNeedsHomeScreen ? (
+                  <div className="text-[12px] text-on-surface-variant bg-surface-container-low border border-outline-variant rounded-md px-3 py-2.5 leading-relaxed">
+                    iPhone 要先把旅保通加入主畫面才能收到通知：點 Safari 下方的分享按鈕 →「加入主畫面」→ 從主畫面的圖示打開 App，再回到這裡開啟通知（需要 iOS 16.4 以上）。
+                  </div>
+                ) : pushPermission === 'denied' ? (
+                  <p className="text-[12px] text-emergency bg-emergency-container/40 border border-emergency/30 rounded-md px-3 py-2.5">
+                    通知已被封鎖，請到手機或瀏覽器的設定裡，允許旅保通傳送通知
+                  </p>
+                ) : !authUser ? (
+                  <div className="flex items-center justify-between gap-3 bg-surface-container-low rounded-md px-3 py-2.5">
+                    <span className="text-[12px] text-on-surface-variant">
+                      登入後即可開啟推播通知
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onRequestLogin('登入後即可開啟推播通知。')}
+                      className="px-3 py-1.5 rounded-md bg-primary text-on-primary font-label text-[12px] font-semibold shrink-0"
+                    >
+                      登入
+                    </button>
+                  </div>
+                ) : pushSubscribed ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void handleTestPush()}
+                      className="px-3.5 py-2 rounded-md bg-primary-container text-on-primary-container font-label text-[12px] font-semibold hover:bg-secondary-container disabled:opacity-50"
+                    >
+                      傳送測試通知
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void handleDisablePush()}
+                      className="px-3.5 py-2 rounded-md border border-outline-variant bg-surface text-on-surface font-label text-[12px] font-medium hover:bg-surface-container disabled:opacity-50"
+                    >
+                      {pushBusy ? '處理中…' : '關閉推播通知'}
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <button
+                      type="button"
+                      disabled={pushBusy || pushChecking}
+                      onClick={() => void handleEnablePush()}
+                      className="px-4 py-2.5 rounded-md bg-primary text-on-primary font-label text-[13px] font-semibold hover:opacity-95 disabled:opacity-50"
+                    >
+                      {pushBusy ? '開啟中…' : '開啟推播通知'}
+                    </button>
+                  </div>
+                )}
+
+                {pushError && <p className="text-[12px] text-emergency">{pushError}</p>}
               </div>
             </section>
 

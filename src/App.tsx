@@ -17,11 +17,6 @@ import { SettingsView } from './components/SettingsView';
 import { SosEmergencyView } from './components/SosEmergencyView';
 import { SplashScreen } from './components/SplashScreen';
 import {
-  COVERAGE_ITEMS,
-  INITIAL_RECOMMENDATIONS,
-  POLICY_PLANS,
-} from './data/travelData';
-import {
   addUserCard,
   deleteUserCard,
   fetchUserCardsWithCoverages,
@@ -45,6 +40,7 @@ import {
   uploadEvidenceFile,
 } from './services/incidentService';
 import { fetchPolicyCatalog } from './services/policyService';
+import { cleanupPushOnSignOut } from './services/pushService';
 import {
   DEFAULT_USER_SETTINGS,
   fetchUserSettings,
@@ -175,6 +171,37 @@ export default function App() {
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [savingRecovery, setSavingRecovery] = useState(false);
   const pendingActionRef = useRef<(() => void) | null>(null);
+  const pendingNotifRouteRef = useRef<{
+    screen: AppScreen;
+    incidentId: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const targetScreen = params.get('screen') as AppScreen | null;
+    const targetIncident = params.get('incident');
+    const validScreens: AppScreen[] = [
+      'home',
+      'compare',
+      'coverage',
+      'ai-chat',
+      'claims',
+      'recommendations',
+      'luggage-check',
+      'claim-prep',
+      'sos',
+      'daily-checkin',
+      'credit-cards',
+      'settings',
+    ];
+    if (targetScreen && validScreens.includes(targetScreen)) {
+      pendingNotifRouteRef.current = {
+        screen: targetScreen,
+        incidentId: targetIncident,
+      };
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     return subscribeToAuthStateChange(
@@ -666,6 +693,20 @@ export default function App() {
     [authUser, openLoginSheet, performNavigate]
   );
 
+  useEffect(() => {
+    const pending = pendingNotifRouteRef.current;
+    if (!pending) return;
+    if (!authUser) {
+      openLoginSheet('登入後即可查看通知內容。');
+      return;
+    }
+    pendingNotifRouteRef.current = null;
+    if (pending.incidentId) {
+      setFocusIncidentId(pending.incidentId);
+    }
+    performNavigate(pending.screen);
+  }, [authUser, openLoginSheet, performNavigate]);
+
   const handleOpenClaimPrep = useCallback(
     (category: CoverageCategory) => {
       setClaimPrepCategory(category);
@@ -780,6 +821,7 @@ export default function App() {
   );
 
   const handleSignOut = useCallback(async () => {
+    await cleanupPushOnSignOut();
     await authSignOut();
     setAuthUser(null);
     setUserSettings({ ...DEFAULT_USER_SETTINGS });
@@ -800,6 +842,7 @@ export default function App() {
   }, [performNavigate, showToast]);
 
   const handleDeleteAllData = useCallback(async () => {
+    await cleanupPushOnSignOut();
     await deleteAllUserData();
     setAuthUser(null);
     setShowOnboarding(false);
@@ -1094,8 +1137,39 @@ export default function App() {
             handleNavigate('claims');
           }}
           dailyCheckins={dailyCheckins}
+          userSettings={userSettings}
           companions={companions}
-          coverageItems={COVERAGE_ITEMS}
+          coverageItems={(policyCatalog?.coverageItemRefs ?? []).map((ref) => {
+            const category =
+              ref.category_code === 'travel_accident' ||
+              ref.category_code === 'medical' ||
+              ref.category_code === 'inconvenience' ||
+              ref.category_code === 'liability'
+                ? ref.category_code
+                : 'inconvenience';
+            return {
+              id: ref.item_code,
+              category,
+              title: ref.item,
+              icon: 'shield',
+              covered: userPolicies.some((up) => {
+                const p = policyCatalog?.policies.find(
+                  (cp) => cp.tii_product_id === (up.tiiProductId || up.planId)
+                );
+                return p?.coverages.some(
+                  (c) => c.item_code === ref.item_code || c.item === ref.item
+                );
+              }),
+              limitLabel: '依保單內容',
+              summary: '',
+              detail: '',
+              triggerCondition: '',
+              requiredDocs: [],
+              clauseRef: '',
+              policySource: '',
+              estimatedPayoutText: '依保單內容',
+            };
+          })}
           onNavigate={handleNavigate}
           requireAuth={requireAuth}
           onShowToast={showToast}
@@ -1105,6 +1179,7 @@ export default function App() {
       <div className={screen === 'compare' ? '' : 'hidden'}>
         <CompareView
           catalog={policyCatalog}
+          tripDestination={trip?.destination}
           loading={policyCatalogLoading}
           error={policyCatalogError}
           onRetry={() => void loadPolicyCatalog()}
@@ -1142,6 +1217,7 @@ export default function App() {
             .filter((id) => selectedPolicyIds.includes(id))}
           onAddMessage={handleAddChatMessage}
           onNavigate={handleNavigate}
+          requireAuth={requireAuth}
           pendingPrompt={pendingChatPrompt}
           onClearPendingPrompt={() => setPendingChatPrompt(null)}
         />
@@ -1177,16 +1253,21 @@ export default function App() {
       {/* Contextual pages */}
       <div className={screen === 'recommendations' ? '' : 'hidden'}>
         <RecommendationsView
-          policies={POLICY_PLANS}
-          initialRecommendations={INITIAL_RECOMMENDATIONS}
+          catalog={policyCatalog}
+          tripDestination={trip?.destination}
           onNavigate={handleNavigate}
           onInspectClause={handleInspectPolicyClause}
+          requireAuth={requireAuth}
           onShowToast={showToast}
         />
       </div>
 
       {screen === 'luggage-check' && (
-        <LuggageCheckView onNavigate={handleNavigate} onShowToast={showToast} />
+        <LuggageCheckView
+          destination={trip?.destination}
+          onNavigate={handleNavigate}
+          onShowToast={showToast}
+        />
       )}
 
       {screen === 'claim-prep' && (

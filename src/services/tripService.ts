@@ -332,6 +332,9 @@ export async function refreshFlightStatus(flightId: string): Promise<{
     error?: string;
   };
 
+  if (res.status === 429) {
+    throw new Error('使用太頻繁，請稍後再試');
+  }
   if (!res.ok || !data.flight) {
     throw new Error(data.error || '無法更新航班即時狀態，請稍後再試');
   }
@@ -350,18 +353,37 @@ export async function searchFlightSchedules(params: {
   to?: string;
   flightNo?: string;
 }): Promise<FlightScheduleOption[]> {
+  const {
+    data: { session },
+    error: sessionError,
+  } = await supabase.auth.getSession();
+
+  if (sessionError) {
+    throw new Error(`無法取得登入狀態：${sessionError.message}`);
+  }
+  if (!session?.access_token) {
+    throw new Error('請先登入後再搜尋航班班表');
+  }
+
   const qs = new URLSearchParams();
   qs.set('date', params.date);
   if (params.from?.trim()) qs.set('from', params.from.trim().toUpperCase());
   if (params.to?.trim()) qs.set('to', params.to.trim().toUpperCase());
   if (params.flightNo?.trim()) qs.set('flightNo', params.flightNo.trim().toUpperCase());
 
-  const res = await fetch(`/api/flights/search?${qs.toString()}`);
+  const res = await fetch(`/api/flights/search?${qs.toString()}`, {
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+    },
+  });
   const data = (await res.json()) as {
     schedules?: FlightScheduleOption[];
     error?: string;
   };
 
+  if (res.status === 429) {
+    throw new Error('使用太頻繁，請稍後再試');
+  }
   if (!res.ok) {
     throw new Error(data.error || '無法搜尋定期航班班表，請稍後再試');
   }

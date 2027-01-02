@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CHAT_SUGGESTIONS } from '../data/travelData';
+import { supabase } from '../lib/supabase';
 import type { AppScreen, ChatMessage, ChatMessagePoint } from '../types';
 import { Icon } from './Icon';
 
@@ -8,6 +9,7 @@ interface AiChatViewProps {
   selectedProductIds?: string[];
   onAddMessage: (msg: ChatMessage) => void;
   onNavigate: (screen: AppScreen) => void;
+  requireAuth?: (reason: string, action: () => void) => void;
   pendingPrompt?: string | null;
   onClearPendingPrompt?: () => void;
 }
@@ -32,6 +34,7 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
   selectedProductIds = [],
   onAddMessage,
   onNavigate,
+  requireAuth,
   pendingPrompt,
   onClearPendingPrompt,
 }) => {
@@ -56,6 +59,23 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     const trimmed = questionText.trim();
     if (!trimmed || isSending) return;
 
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+      if (requireAuth) {
+        requireAuth('登入後即可使用 AI 條款問答。', () => {});
+      } else {
+        onAddMessage({
+          id: `auth-${Date.now()}`,
+          role: 'assistant',
+          text: '請先登入後再使用 AI 條款問答。',
+          isError: true,
+        });
+      }
+      return;
+    }
+
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
       role: 'user',
@@ -78,7 +98,10 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
 
       const response = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({
           message: trimmed,
           history: historyPayload,
@@ -92,6 +115,16 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
         disclaimer?: string;
         error?: string;
       };
+
+      if (response.status === 429) {
+        onAddMessage({
+          id: `err-${Date.now()}`,
+          role: 'assistant',
+          text: '使用太頻繁，請稍後再試',
+          isError: true,
+        });
+        return;
+      }
 
       if (!response.ok || !data.summary) {
         onAddMessage({
