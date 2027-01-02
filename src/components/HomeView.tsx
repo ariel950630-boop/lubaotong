@@ -1,5 +1,16 @@
-import React, { useState } from 'react';
-import { formatTripDatesRange, INITIAL_NOTIFICATIONS } from '../data/travelData';
+import React, { useEffect, useState } from 'react';
+import {
+  formatEvidenceTimestamp,
+  formatTripDatesRange,
+  INITIAL_NOTIFICATIONS,
+} from '../data/travelData';
+import { getNoticeDeadlineInfo } from '../services/incidentService';
+import { searchFlightSchedules } from '../services/tripService';
+import {
+  formatDelayDuration,
+  formatTimeInAirportTz,
+  localDateTimeToAirportIso,
+} from '../utils/flightTime';
 import {
   COVERAGE_CATEGORY_LABELS,
   type AppScreen,
@@ -7,19 +18,126 @@ import {
   type Companion,
   type CoverageItem,
   type CreateFlightInput,
+  type CreateIncidentPreset,
   type CreateTripInput,
   type DailyCheckin,
   type DbEmergencyContact,
+  type DbIncident,
   type Flight,
+  type FlightScheduleOption,
   type FlightStatus,
+  type PolicyCatalogData,
   type Trip,
   type UserPolicy,
 } from '../types';
 import { AvatarImg } from './ResilientImage';
 import { Icon } from './Icon';
 
-const FLIGHT_STATUS_OPTIONS: FlightStatus[] = ['正常', '延誤', '取消', '已落地'];
 const FLIGHT_LEG_OPTIONS = ['去程', '回程', '轉機'];
+
+const TAIWAN_AIRPORTS = new Set([
+  'TPE',
+  'TSA',
+  'KHH',
+  'RMQ',
+  'CYI',
+  'TNN',
+  'TTT',
+  'HUN',
+  'MZG',
+  'KNH',
+  'LZN',
+  'MFK',
+  'GNI',
+  'KYD',
+  'CMJ',
+  'WOT',
+]);
+
+function isInboundToTaiwanFlight(f: Flight): boolean {
+  const dep = (f.departureAirport || '').trim().toUpperCase();
+  const arr = (f.arrivalAirport || '').trim().toUpperCase();
+  if (!arr || !TAIWAN_AIRPORTS.has(arr)) return false;
+  return !dep || !TAIWAN_AIRPORTS.has(dep);
+}
+
+function isTaiwanAirportFlight(f: Flight): boolean {
+  const dep = (f.departureAirport || '').trim().toUpperCase();
+  const arr = (f.arrivalAirport || '').trim().toUpperCase();
+  return (Boolean(dep) && TAIWAN_AIRPORTS.has(dep)) || (Boolean(arr) && TAIWAN_AIRPORTS.has(arr));
+}
+
+const COMMON_AIRPORT_OPTIONS: Array<{ code: string; label: string }> = [
+  { code: 'NRT', label: 'NRT 東京成田' },
+  { code: 'HND', label: 'HND 東京羽田' },
+  { code: 'KIX', label: 'KIX 大阪關西' },
+  { code: 'OKA', label: 'OKA 沖繩那霸' },
+  { code: 'CTS', label: 'CTS 札幌新千歲' },
+  { code: 'FUK', label: 'FUK 福岡' },
+  { code: 'ICN', label: 'ICN 首爾仁川' },
+  { code: 'BKK', label: 'BKK 曼谷蘇凡納布' },
+  { code: 'HKG', label: 'HKG 香港' },
+  { code: 'SIN', label: 'SIN 新加坡' },
+];
+
+function inferDestinationAirportCode(destination: string): string {
+  const d = destination.trim();
+  if (!d) return 'NRT';
+  if (/^[A-Za-z]{3}$/.test(d)) return d.toUpperCase();
+  if (d.includes('羽田')) return 'HND';
+  if (d.includes('東京') || d.includes('成田') || d.includes('日本')) return 'NRT';
+  if (d.includes('大阪') || d.includes('關西') || d.includes('京都')) return 'KIX';
+  if (d.includes('沖繩') || d.includes('那霸')) return 'OKA';
+  if (d.includes('札幌') || d.includes('北海道')) return 'CTS';
+  if (d.includes('福岡')) return 'FUK';
+  if (d.includes('名古屋')) return 'NGO';
+  if (d.includes('首爾') || d.includes('韓國') || d.includes('仁川')) return 'ICN';
+  if (d.includes('釜山')) return 'PUS';
+  if (d.includes('曼谷') || d.includes('泰國')) return 'BKK';
+  if (d.includes('清邁')) return 'CNX';
+  if (d.includes('香港')) return 'HKG';
+  if (d.includes('澳門')) return 'MFM';
+  if (d.includes('新加坡')) return 'SIN';
+  if (d.includes('吉隆坡') || d.includes('馬來西亞')) return 'KUL';
+  if (d.includes('胡志明') || d.includes('越南')) return 'SGN';
+  if (d.includes('河內')) return 'HAN';
+  if (d.includes('馬尼拉')) return 'MNL';
+  if (d.includes('倫敦')) return 'LHR';
+  if (d.includes('巴黎')) return 'CDG';
+  if (d.includes('洛杉磯')) return 'LAX';
+  if (d.includes('舊金山')) return 'SFO';
+  if (d.includes('紐約')) return 'JFK';
+  if (d.includes('雪梨')) return 'SYD';
+  return 'NRT';
+}
+
+function resolveAirportInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^[A-Za-z]{3}$/.test(trimmed)) return trimmed.toUpperCase();
+  return inferDestinationAirportCode(trimmed);
+}
+
+function getTaipeiDateString(offsetDays = 0): string {
+  const now = new Date();
+  const base = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
+  const [y, m, d] = base.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + offsetDays)).toISOString().slice(0, 10);
+}
+
+function getFlightStatusBadgeClass(status: FlightStatus | null): string {
+  switch (status) {
+    case '延誤':
+      return 'bg-warning-container text-on-warning-container';
+    case '取消':
+      return 'bg-emergency-container text-emergency';
+    case '正常':
+      return 'bg-secondary-container text-on-secondary-container';
+    case '已落地':
+    default:
+      return 'bg-surface-container text-on-surface-variant';
+  }
+}
 
 interface HomeViewProps {
   trip: Trip | null;
@@ -31,11 +149,24 @@ interface HomeViewProps {
   onRetryTrip: () => void;
   onCreateTrip: (input: CreateTripInput) => Promise<void>;
   onCreateFlight: (input: CreateFlightInput) => Promise<void>;
-  onUpdateFlightStatus: (flightId: string, status: FlightStatus) => Promise<void>;
+  onReportFlightIssue: (
+    flight: Flight,
+    issue: { status: '延誤' | '取消'; delayHours?: number }
+  ) => Promise<void>;
+  onSaveManualDepartureDelay: (flight: Flight, delayHours: number) => Promise<void>;
+  onDeleteFlight: (flightId: string) => Promise<void>;
+  onRefreshFlight: (flightId: string, silent?: boolean) => Promise<void>;
+  delayHoursByFlightId: Record<string, number>;
+  delayMetaByFlightId: Record<string, { delayMinutes: number; isEstimated: boolean }>;
   onJoinTripByCode: (code: string) => Promise<void>;
   authUser: AuthUser | null;
   userPolicy: UserPolicy | null;
+  userPolicies: UserPolicy[];
+  policyCatalog: PolicyCatalogData | null;
   emergencyContacts: DbEmergencyContact[];
+  incidents: DbIncident[];
+  onOpenIncident: (incidentId: string) => void;
+  onCreateClaimFromFlight: (preset: CreateIncidentPreset) => void;
   dailyCheckins: DailyCheckin[];
   companions: Companion[];
   coverageItems: CoverageItem[];
@@ -54,11 +185,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onRetryTrip,
   onCreateTrip,
   onCreateFlight,
-  onUpdateFlightStatus,
+  onReportFlightIssue,
+  onSaveManualDepartureDelay,
+  onDeleteFlight,
+  onRefreshFlight,
+  delayHoursByFlightId,
+  delayMetaByFlightId,
   onJoinTripByCode,
   authUser,
   userPolicy,
+  userPolicies,
+  policyCatalog,
   emergencyContacts,
+  incidents,
+  onOpenIncident,
+  onCreateClaimFromFlight,
   dailyCheckins,
   companions,
   coverageItems,
@@ -89,7 +230,44 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [scheduledArrival, setScheduledArrival] = useState('');
   const [flightSubmitting, setFlightSubmitting] = useState(false);
   const [flightFormError, setFlightFormError] = useState<string | null>(null);
-  const [updatingFlightId, setUpdatingFlightId] = useState<string | null>(null);
+  const [flightInputMode, setFlightInputMode] = useState<'search' | 'manual'>('search');
+  const [searchFlightNo, setSearchFlightNo] = useState('');
+  const [searchResults, setSearchResults] = useState<FlightScheduleOption[]>([]);
+  const [searchingSchedules, setSearchingSchedules] = useState(false);
+  const [hasSearchedSchedules, setHasSearchedSchedules] = useState(false);
+  const [searchScheduleError, setSearchScheduleError] = useState<string | null>(null);
+  const [selectedSchedule, setSelectedSchedule] = useState<FlightScheduleOption | null>(null);
+  const [deletingFlightId, setDeletingFlightId] = useState<string | null>(null);
+  const [refreshingFlightId, setRefreshingFlightId] = useState<string | null>(null);
+  const [reportingFlight, setReportingFlight] = useState<Flight | null>(null);
+  const [reportStatus, setReportStatus] = useState<'延誤' | '取消'>('延誤');
+  const [reportDelayHours, setReportDelayHours] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [manualDepDelayFlight, setManualDepDelayFlight] = useState<Flight | null>(null);
+  const [manualDepDelayHours, setManualDepDelayHours] = useState('');
+  const [manualDepDelaySubmitting, setManualDepDelaySubmitting] = useState(false);
+  const [manualDepDelayError, setManualDepDelayError] = useState<string | null>(null);
+  const [infoFlight, setInfoFlight] = useState<Flight | null>(null);
+
+  const todayTaipei = getTaipeiDateString(0);
+  const yesterdayTaipei = getTaipeiDateString(-1);
+  const tomorrowTaipei = getTaipeiDateString(1);
+
+  // Auto-refresh today's flights every 10 minutes while the app is open
+  useEffect(() => {
+    if (!isAuthenticated || flights.length === 0) return;
+    const todayFlights = flights.filter((f) => f.flightDate === todayTaipei);
+    if (todayFlights.length === 0) return;
+
+    const timer = setInterval(() => {
+      todayFlights.forEach((f) => {
+        void onRefreshFlight(f.id, true).catch(() => {});
+      });
+    }, 10 * 60 * 1000);
+
+    return () => clearInterval(timer);
+  }, [flights, isAuthenticated, onRefreshFlight, todayTaipei]);
 
   const [joinCode, setJoinCode] = useState('');
   const [joiningTrip, setJoiningTrip] = useState(false);
@@ -129,11 +307,81 @@ export const HomeView: React.FC<HomeViewProps> = ({
     });
   };
 
+  const applyFlightSearchDefaultsForLeg = (leg: string) => {
+    if (!trip) return;
+    const destCode = inferDestinationAirportCode(trip.destination);
+    setFlightLeg(leg);
+    setSelectedSchedule(null);
+    setSearchResults([]);
+    setHasSearchedSchedules(false);
+    setSearchScheduleError(null);
+    if (leg === '回程') {
+      setFlightDate(trip.endDate || trip.startDate);
+      setDepartureAirport(destCode);
+      setArrivalAirport('TPE');
+    } else {
+      setFlightDate(trip.startDate);
+      setDepartureAirport('TPE');
+      setArrivalAirport(destCode);
+    }
+  };
+
   const openAddFlightModal = () => {
     if (!trip) return;
     setFlightFormError(null);
-    setFlightDate((prev) => prev || trip.startDate);
+    setFlightInputMode('search');
+    setFlightCode('');
+    setSearchFlightNo('');
+    setScheduledDeparture('');
+    setScheduledArrival('');
+    applyFlightSearchDefaultsForLeg('去程');
     setShowAddFlightModal(true);
+  };
+
+  const handleSearchSchedules = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!flightDate) {
+      setSearchScheduleError('請選擇出發日期');
+      return;
+    }
+    const resolvedFrom = resolveAirportInput(departureAirport);
+    const resolvedTo = resolveAirportInput(arrivalAirport);
+    const trimmedFlightNo = searchFlightNo.trim().toUpperCase();
+    if (!resolvedTo && !trimmedFlightNo) {
+      setSearchScheduleError('請至少輸入目的地機場／城市或航班號碼');
+      return;
+    }
+    setSearchingSchedules(true);
+    setSearchScheduleError(null);
+    setSelectedSchedule(null);
+    try {
+      const list = await searchFlightSchedules({
+        date: flightDate,
+        from: resolvedFrom || undefined,
+        to: resolvedTo || undefined,
+        flightNo: trimmedFlightNo || undefined,
+      });
+      setSearchResults(list);
+      setHasSearchedSchedules(true);
+    } catch (err) {
+      setSearchScheduleError(
+        err instanceof Error ? err.message : '搜尋班表失敗，請稍後再試'
+      );
+      setSearchResults([]);
+      setHasSearchedSchedules(true);
+    } finally {
+      setSearchingSchedules(false);
+    }
+  };
+
+  const handleSelectSchedule = (item: FlightScheduleOption) => {
+    setSelectedSchedule(item);
+    setFlightCode(item.flightNo);
+    setDepartureAirport(item.departureAirport);
+    setArrivalAirport(item.arrivalAirport);
+    setScheduledDeparture(item.scheduledDeparture);
+    setScheduledArrival(item.scheduledArrival);
+    setFlightFormError(null);
   };
 
   const handleTripSubmit = async (e: React.FormEvent) => {
@@ -176,21 +424,48 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setFlightSubmitting(true);
     setFlightFormError(null);
     try {
+      const resolvedDepAirport =
+        resolveAirportInput(departureAirport) || departureAirport.trim().toUpperCase();
+      const resolvedArrAirport =
+        resolveAirportInput(arrivalAirport) || arrivalAirport.trim().toUpperCase();
+      const depValue = scheduledDeparture.includes('T')
+        ? scheduledDeparture
+        : scheduledDeparture
+          ? localDateTimeToAirportIso(
+              flightDate,
+              scheduledDeparture,
+              resolvedDepAirport,
+              trip.timezone
+            )
+          : '';
+      const arrValue = scheduledArrival.includes('T')
+        ? scheduledArrival
+        : scheduledArrival
+          ? localDateTimeToAirportIso(
+              flightDate,
+              scheduledArrival,
+              resolvedArrAirport,
+              trip.timezone
+            )
+          : '';
       await onCreateFlight({
         tripId: trip.id,
         flightCode: flightCode.trim(),
         leg: flightLeg,
         flightDate,
-        departureAirport: departureAirport.trim(),
-        arrivalAirport: arrivalAirport.trim(),
-        scheduledDeparture: scheduledDeparture ? `${flightDate}T${scheduledDeparture}` : '',
-        scheduledArrival: scheduledArrival ? `${flightDate}T${scheduledArrival}` : '',
+        departureAirport: resolvedDepAirport,
+        arrivalAirport: resolvedArrAirport,
+        scheduledDeparture: depValue,
+        scheduledArrival: arrValue,
       });
       setFlightCode('');
       setDepartureAirport('');
       setArrivalAirport('');
       setScheduledDeparture('');
       setScheduledArrival('');
+      setSelectedSchedule(null);
+      setSearchResults([]);
+      setHasSearchedSchedules(false);
       setShowAddFlightModal(false);
     } catch (err) {
       setFlightFormError(err instanceof Error ? err.message : '新增航班失敗，請稍後再試');
@@ -199,19 +474,220 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   };
 
-  const handleStatusChange = async (flightId: string, nextStatus: FlightStatus) => {
-    setUpdatingFlightId(flightId);
-    try {
-      await onUpdateFlightStatus(flightId, nextStatus);
-    } catch (err) {
-      onShowToast(err instanceof Error ? err.message : '更新航班狀態失敗');
-    } finally {
-      setUpdatingFlightId(null);
+  const openReportFlightModal = (flight: Flight) => {
+    setReportingFlight(flight);
+    setReportStatus(flight.status === '取消' ? '取消' : '延誤');
+    const existingDelay = getFlightDelayHours(flight);
+    setReportDelayHours(existingDelay && existingDelay > 0 ? String(existingDelay) : '');
+    setReportError(null);
+  };
+
+  const handleReportFlightSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportingFlight) return;
+    let parsedDelay: number | undefined;
+    if (reportStatus === '延誤') {
+      const n = Number(reportDelayHours.trim());
+      if (!reportDelayHours.trim() || Number.isNaN(n) || n <= 0) {
+        setReportError('請輸入大於 0 的延誤時數');
+        return;
+      }
+      parsedDelay = Math.round(n * 10) / 10;
     }
+    setReportSubmitting(true);
+    setReportError(null);
+    try {
+      await onReportFlightIssue(reportingFlight, {
+        status: reportStatus,
+        delayHours: parsedDelay,
+      });
+      setReportingFlight(null);
+    } catch (err) {
+      setReportError(err instanceof Error ? err.message : '回報航班狀態失敗');
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
+
+  const handleManualRefreshFlight = async (flightId: string) => {
+    setRefreshingFlightId(flightId);
+    try {
+      await onRefreshFlight(flightId, false);
+    } catch {
+      // Toast already handled by parent
+    } finally {
+      setRefreshingFlightId(null);
+    }
+  };
+
+  const handleDeleteFlightClick = async (flight: Flight) => {
+    if (!window.confirm(`確定要刪除航班「${flight.flightCode}」嗎？`)) return;
+    setDeletingFlightId(flight.id);
+    try {
+      await onDeleteFlight(flight.id);
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : '刪除航班失敗');
+    } finally {
+      setDeletingFlightId(null);
+    }
+  };
+
+  const openManualDepDelayModal = (flight: Flight) => {
+    setManualDepDelayFlight(flight);
+    const existingDepHours = getFlightDepartureDelayHours(flight);
+    setManualDepDelayHours(existingDepHours && existingDepHours > 0 ? String(existingDepHours) : '');
+    setManualDepDelayError(null);
+  };
+
+  const handleManualDepDelaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualDepDelayFlight) return;
+    const n = Number(manualDepDelayHours.trim());
+    if (!manualDepDelayHours.trim() || Number.isNaN(n) || n <= 0) {
+      setManualDepDelayError('請輸入大於 0 的起飛延誤時數');
+      return;
+    }
+    setManualDepDelaySubmitting(true);
+    setManualDepDelayError(null);
+    try {
+      await onSaveManualDepartureDelay(manualDepDelayFlight, Math.round(n * 10) / 10);
+      setManualDepDelayFlight(null);
+    } catch (err) {
+      setManualDepDelayError(err instanceof Error ? err.message : '儲存起飛延誤時數失敗');
+    } finally {
+      setManualDepDelaySubmitting(false);
+    }
+  };
+
+  const getFlightDepartureDelayMinutes = (f: Flight): number | null => {
+    if (f.actualDeparture && f.scheduledDeparture) {
+      const diff =
+        (new Date(f.actualDeparture).getTime() - new Date(f.scheduledDeparture).getTime()) /
+        60000;
+      if (!Number.isNaN(diff) && diff > 0) {
+        return Math.round(diff);
+      }
+    }
+    return null;
+  };
+
+  const getFlightDepartureDelayHours = (f: Flight): number | null => {
+    const mins = getFlightDepartureDelayMinutes(f);
+    return mins !== null ? Math.round((mins / 60) * 10) / 10 : null;
+  };
+
+  const getFlightArrivalDelayMinutes = (f: Flight): number | null => {
+    if (f.actualArrival && f.scheduledArrival) {
+      const diff =
+        (new Date(f.actualArrival).getTime() - new Date(f.scheduledArrival).getTime()) / 60000;
+      if (!Number.isNaN(diff) && diff > 0) {
+        return Math.round(diff);
+      }
+    }
+    if (delayMetaByFlightId[f.id]?.delayMinutes !== undefined) {
+      return delayMetaByFlightId[f.id].delayMinutes;
+    }
+    if (delayHoursByFlightId[f.id] !== undefined) {
+      return Math.round(delayHoursByFlightId[f.id] * 60);
+    }
+    return null;
+  };
+
+  const getFlightDelayMinutes = (f: Flight): number | null => {
+    if (isInboundToTaiwanFlight(f)) {
+      return getFlightArrivalDelayMinutes(f);
+    }
+    const depMins = getFlightDepartureDelayMinutes(f);
+    if (depMins !== null) return depMins;
+    if (delayMetaByFlightId[f.id]?.delayMinutes !== undefined) {
+      return delayMetaByFlightId[f.id].delayMinutes;
+    }
+    if (delayHoursByFlightId[f.id] !== undefined) {
+      return Math.round(delayHoursByFlightId[f.id] * 60);
+    }
+    return null;
+  };
+
+  const getFlightDelayHours = (f: Flight): number | null => {
+    const mins = getFlightDelayMinutes(f);
+    return mins !== null ? Math.round((mins / 60) * 10) / 10 : null;
+  };
+
+  const getFlightBestDelayPolicyAlert = (f: Flight) => {
+    const inboundTaiwan = isInboundToTaiwanFlight(f);
+    const depDelayMinutes = getFlightDepartureDelayMinutes(f);
+    const depDelayHours =
+      depDelayMinutes !== null ? Math.round((depDelayMinutes / 60) * 10) / 10 : null;
+
+    if (inboundTaiwan && depDelayHours === null && f.status !== '取消') {
+      return null;
+    }
+
+    if (!inboundTaiwan && f.status !== '延誤' && f.status !== '取消') {
+      return null;
+    }
+
+    const effectiveHours = inboundTaiwan ? depDelayHours : getFlightDelayHours(f);
+    const effectiveMinutes = inboundTaiwan ? depDelayMinutes : getFlightDelayMinutes(f);
+
+    let best: {
+      userPolicyId: string;
+      policyShortName: string;
+      thresholdHours: number | null;
+      thresholdMinutes: number | null;
+      meetsThreshold: boolean;
+      delayHours: number | null;
+      delayMinutes: number | null;
+    } | null = null;
+
+    for (const up of userPolicies) {
+      const productId = up.tiiProductId || up.planId;
+      const catalogPolicy = policyCatalog?.policies.find(
+        (p) => p.tii_product_id === productId
+      );
+      const delayCov = catalogPolicy?.coverages.find((c) => c.item.includes('班機延誤'));
+      if (!delayCov) continue;
+
+      const thresholdHours = delayCov.threshold_hours ?? null;
+      const thresholdMinutes =
+        thresholdHours !== null ? Math.round(thresholdHours * 60) : null;
+      const meetsThreshold =
+        f.status === '取消' ||
+        thresholdMinutes === null ||
+        (effectiveMinutes !== null && effectiveMinutes >= thresholdMinutes);
+
+      const candidate = {
+        userPolicyId: up.id,
+        policyShortName: up.insurerDisplay || up.insurerName || up.planName || '旅平險',
+        thresholdHours,
+        thresholdMinutes,
+        meetsThreshold,
+        delayHours: effectiveHours,
+        delayMinutes: effectiveMinutes,
+      };
+
+      if (
+        !best ||
+        (candidate.thresholdMinutes ?? 0) < (best.thresholdMinutes ?? Number.MAX_SAFE_INTEGER)
+      ) {
+        best = candidate;
+      }
+    }
+
+    return best;
   };
 
   const tripDates = trip ? formatTripDatesRange(trip) : '';
   const latestCheckin = dailyCheckins[0];
+  const urgentNoticeIncidents = isAuthenticated
+    ? incidents
+        .filter((inc) => inc.status === '準備中')
+        .map((inc) => ({ inc, info: getNoticeDeadlineInfo(inc.notice_deadline) }))
+        .filter(
+          (item): item is { inc: DbIncident; info: NonNullable<ReturnType<typeof getNoticeDeadlineInfo>> } =>
+            Boolean(item.info && item.info.isWithin7Days)
+        )
+    : [];
 
   const buildOfflineCardText = () => {
     const holderName = authUser?.nickname?.trim() || authUser?.email || '未填寫';
@@ -408,10 +884,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {primaryFlight && (
                     <span
                       role="status"
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label text-[12px] font-medium"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-label text-[12px] font-medium ${getFlightStatusBadgeClass(
+                        primaryFlight.status
+                      )}`}
                     >
-                      <span className="w-2 h-2 rounded-full bg-secondary" aria-hidden="true" />
-                      <span>{primaryFlight.status}</span>
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          primaryFlight.status === '正常'
+                            ? 'bg-secondary'
+                            : primaryFlight.status === '延誤'
+                              ? 'bg-warning'
+                              : primaryFlight.status === '取消'
+                                ? 'bg-emergency'
+                                : 'bg-on-surface-variant'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>{primaryFlight.status || '尚未更新'}</span>
                     </span>
                   )}
                 </header>
@@ -451,54 +940,347 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </button>
                   </div>
 
+                  <p className="text-[11px] text-on-surface-variant">
+                    台灣機場起降航班由 TDX 更新即時狀態；起訖皆為國外機場的航班可自行回報延誤或取消。
+                  </p>
+
                   {flights.length === 0 ? (
                     <p className="text-[12px] text-on-surface-variant bg-surface-container-low rounded-md px-3 py-2.5">
                       尚未新增航班資料，可點擊右上角「新增航班」紀錄班機資訊。
                     </p>
                   ) : (
-                    <ul className="flex flex-col gap-2">
-                      {flights.map((f) => (
-                        <li
-                          key={f.id}
-                          className="rounded-md bg-surface-container-low border border-outline-variant px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap"
-                        >
-                          <div className="flex flex-col gap-0.5 min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-mono text-[13px] font-semibold text-on-surface">
-                                {f.flightCode}
-                              </span>
-                              {f.leg && (
-                                <span className="px-1.5 py-0.5 rounded bg-surface text-[10px] font-medium text-on-surface-variant border border-outline-variant">
-                                  {f.leg}
+                    <ul className="flex flex-col gap-2.5">
+                      {flights.map((f) => {
+                        const inTdxRange =
+                          f.flightDate >= yesterdayTaipei && f.flightDate <= tomorrowTaipei;
+                        const isTaiwanFlight = isTaiwanAirportFlight(f);
+                        const inboundTaiwan = isInboundToTaiwanFlight(f);
+                        const delayMinutes = getFlightDelayMinutes(f);
+                        const delayText = formatDelayDuration(delayMinutes);
+                        const hasActualTime = inboundTaiwan
+                          ? Boolean(f.actualArrival)
+                          : Boolean(f.actualDeparture);
+                        const isEstimatedDelay =
+                          !hasActualTime && Boolean(delayMetaByFlightId[f.id]?.isEstimated);
+                        const depDelayMinutes = getFlightDepartureDelayMinutes(f);
+                        const showInboundLargeDelayPrompt =
+                          inboundTaiwan &&
+                          depDelayMinutes === null &&
+                          f.status !== '取消' &&
+                          (delayMinutes ?? 0) >= 60;
+                        const statusBadgeClass = getFlightStatusBadgeClass(f.status);
+                        const bestAlert = getFlightBestDelayPolicyAlert(f);
+                        const isRefreshing = refreshingFlightId === f.id;
+                        const isDeleting = deletingFlightId === f.id;
+
+                        let statusBadgeText = '尚未更新';
+                        if (f.status) {
+                          if (inboundTaiwan) {
+                            if (depDelayMinutes !== null) {
+                              statusBadgeText = `延誤 ${formatDelayDuration(depDelayMinutes)}`;
+                            } else if (
+                              (f.status === '延誤' || (delayMinutes ?? 0) > 15) &&
+                              delayText
+                            ) {
+                              statusBadgeText =
+                                (delayMinutes ?? 0) < 60
+                                  ? `預計晚 ${delayText}抵達`
+                                  : isEstimatedDelay
+                                    ? `預計晚 ${delayText}抵達`
+                                    : `晚 ${delayText}抵達`;
+                            } else {
+                              statusBadgeText = f.status;
+                            }
+                          } else if (f.status === '延誤' && delayText) {
+                            statusBadgeText = isEstimatedDelay
+                              ? `預計延誤 ${delayText}（起飛後會更新）`
+                              : `延誤 ${delayText}`;
+                          } else {
+                            statusBadgeText = f.status;
+                          }
+                        }
+
+                        return (
+                          <li
+                            key={f.id}
+                            className="rounded-md bg-surface-container-low border border-outline-variant px-3 py-2.5 flex flex-col gap-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-col gap-0.5 min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono text-[13px] font-semibold text-on-surface">
+                                    {f.flightCode}
+                                  </span>
+                                  {f.leg && (
+                                    <span className="px-1.5 py-0.5 rounded bg-surface text-[10px] font-medium text-on-surface-variant border border-outline-variant">
+                                      {f.leg}
+                                    </span>
+                                  )}
+                                  <span className="text-[11px] text-on-surface-variant tabular-nums">
+                                    {f.flightDate}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusBadgeClass}`}
+                                  >
+                                    {statusBadgeText}
+                                  </span>
+                                  {f.source === 'user' && (
+                                    <span className="px-1.5 py-0.5 rounded bg-surface text-[10px] font-medium text-on-surface-variant border border-outline-variant">
+                                      使用者回報
+                                    </span>
+                                  )}
+                                </div>
+                                {(() => {
+                                  const schedDepText = formatTimeInAirportTz(
+                                    f.scheduledDeparture,
+                                    f.departureAirport,
+                                    trip.timezone
+                                  );
+                                  const actDepText = f.actualDeparture
+                                    ? formatTimeInAirportTz(
+                                        f.actualDeparture,
+                                        f.departureAirport,
+                                        trip.timezone
+                                      )
+                                    : null;
+                                  const schedArrText = formatTimeInAirportTz(
+                                    f.scheduledArrival,
+                                    f.arrivalAirport,
+                                    trip.timezone
+                                  );
+                                  const actArrText = f.actualArrival
+                                    ? formatTimeInAirportTz(
+                                        f.actualArrival,
+                                        f.arrivalAirport,
+                                        trip.timezone
+                                      )
+                                    : null;
+                                  const depDelayed =
+                                    Boolean(f.actualDeparture && f.scheduledDeparture) &&
+                                    new Date(f.actualDeparture!).getTime() -
+                                      new Date(f.scheduledDeparture).getTime() >
+                                      15 * 60000;
+                                  const arrDelayed =
+                                    Boolean(f.actualArrival && f.scheduledArrival) &&
+                                    new Date(f.actualArrival!).getTime() -
+                                      new Date(f.scheduledArrival).getTime() >
+                                      15 * 60000;
+
+                                  return (
+                                    <div className="flex flex-col gap-0.5 text-[11px] font-mono tabular-nums text-on-surface mt-0.5">
+                                      <div>
+                                        <span className="font-sans text-on-surface-variant">起飛：</span>
+                                        <span>
+                                          {f.departureAirport || '—'} {schedDepText}
+                                        </span>
+                                        {actDepText && actDepText !== '—' && (
+                                          <span
+                                            className={
+                                              depDelayed || (f.status === '延誤' && !inboundTaiwan)
+                                                ? 'text-warning font-semibold'
+                                                : 'text-on-surface-variant'
+                                            }
+                                          >
+                                            {' '}
+                                            → 實際 {actDepText}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div>
+                                        <span className="font-sans text-on-surface-variant">降落：</span>
+                                        <span>
+                                          {f.arrivalAirport || '—'} {schedArrText}
+                                        </span>
+                                        {actArrText && actArrText !== '—' && (
+                                          <span
+                                            className={
+                                              arrDelayed || (f.status === '延誤' && inboundTaiwan)
+                                                ? 'text-warning font-semibold'
+                                                : 'text-on-surface-variant'
+                                            }
+                                          >
+                                            {' '}
+                                            → 實際 {actArrText}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  aria-label={`查看 ${f.flightCode} 資料說明`}
+                                  onClick={() => setInfoFlight(f)}
+                                  className="w-7 h-7 rounded-full border border-outline-variant bg-surface text-on-surface-variant hover:text-primary hover:border-primary/50 flex items-center justify-center"
+                                >
+                                  <Icon name="info" className="text-[16px]" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`刪除航班 ${f.flightCode}`}
+                                  disabled={isDeleting}
+                                  onClick={() => void handleDeleteFlightClick(f)}
+                                  className="px-2 py-1 rounded-md border border-outline-variant bg-surface text-on-surface-variant hover:text-emergency hover:border-emergency/50 font-label text-[11px] font-medium disabled:opacity-50"
+                                >
+                                  {isDeleting ? '刪除中…' : '刪除'}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              {isTaiwanFlight ? (
+                                <button
+                                  type="button"
+                                  disabled={!inTdxRange || isRefreshing}
+                                  onClick={() => void handleManualRefreshFlight(f.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-primary-container text-on-primary-container font-label text-[11px] font-semibold hover:bg-secondary-container disabled:opacity-50"
+                                >
+                                  <Icon
+                                    name="refresh"
+                                    className={`text-[14px] ${isRefreshing ? 'animate-spin' : ''}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{isRefreshing ? '查詢中…' : '更新航班狀態'}</span>
+                                </button>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2 w-full">
+                                  <span className="text-[11px] text-on-surface-variant">
+                                    這班無法自動查詢
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openReportFlightModal(f)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-primary-container text-on-primary-container font-label text-[11px] font-semibold hover:bg-secondary-container"
+                                  >
+                                    <Icon name="edit_note" className="text-[15px]" aria-hidden="true" />
+                                    <span>回報延誤</span>
+                                  </button>
+                                </div>
+                              )}
+                              {isTaiwanFlight && !inTdxRange && (
+                                <span className="text-[11px] text-on-surface-variant">
+                                  起飛前一天才查得到即時狀態
                                 </span>
                               )}
-                              <span className="text-[11px] text-on-surface-variant tabular-nums">
-                                {f.flightDate}
-                              </span>
                             </div>
-                            {(f.departureAirport || f.arrivalAirport) && (
-                              <span className="text-[11px] text-on-surface-variant font-mono">
-                                {f.departureAirport || '—'} → {f.arrivalAirport || '—'}
-                              </span>
+
+                            {showInboundLargeDelayPrompt && (
+                              <div className="rounded-md p-2.5 text-[12px] flex items-center justify-between gap-2 flex-wrap border bg-surface border-outline-variant">
+                                <span className="text-on-surface font-medium">
+                                  起飛延誤很久的話，可能可以理賠
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => openManualDepDelayModal(f)}
+                                  className="px-3 py-1.5 rounded-md bg-primary text-on-primary font-label text-[12px] font-semibold hover:opacity-95 shrink-0"
+                                >
+                                  我有延誤證明，填入時數
+                                </button>
+                              </div>
                             )}
-                          </div>
-                          <select
-                            aria-label={`更新 ${f.flightCode} 航班狀態`}
-                            value={f.status}
-                            disabled={updatingFlightId === f.id}
-                            onChange={(e) =>
-                              void handleStatusChange(f.id, e.target.value as FlightStatus)
-                            }
-                            className="rounded-md border border-outline-variant bg-surface px-2.5 py-1.5 text-[12px] font-medium text-on-surface focus:border-primary focus:outline-none disabled:opacity-60"
-                          >
-                            {FLIGHT_STATUS_OPTIONS.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </li>
-                      ))}
+
+                            {bestAlert &&
+                              (bestAlert.meetsThreshold ? (
+                                <div className="rounded-md p-3 text-[12px] flex flex-col gap-2 border bg-secondary-container/70 border-secondary/40 text-on-secondary-container">
+                                  <div className="flex flex-col gap-0.5">
+                                    <p className="font-semibold leading-snug">
+                                      {f.status === '取消'
+                                        ? `航班已取消，可以申請理賠（${bestAlert.policyShortName}）`
+                                        : isEstimatedDelay
+                                          ? `預計延誤 ${
+                                              formatDelayDuration(bestAlert.delayMinutes) || '0 分鐘'
+                                            }（起飛後會更新），可能可以申請理賠（${
+                                              bestAlert.policyShortName
+                                            }）`
+                                          : `已延誤 ${
+                                              formatDelayDuration(bestAlert.delayMinutes) || '0 分鐘'
+                                            }，可以申請理賠（${bestAlert.policyShortName}）`}
+                                    </p>
+                                    <p className="text-[11px] opacity-90">
+                                      記得現在就到航空公司櫃台索取延誤證明
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onCreateClaimFromFlight({
+                                          userPolicyId: bestAlert.userPolicyId,
+                                          item: '班機延誤',
+                                          flightId: f.id,
+                                          delayHours: bestAlert.delayHours,
+                                          occurredAt:
+                                            (f.scheduledDeparture || '').slice(0, 10) ||
+                                            f.flightDate,
+                                        })
+                                      }
+                                      className="px-3 py-1.5 rounded-md bg-primary text-on-primary font-label text-[12px] font-semibold hover:opacity-95"
+                                    >
+                                      建立理賠
+                                    </button>
+                                    {inboundTaiwan && depDelayMinutes !== null && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openManualDepDelayModal(f)}
+                                        className="px-2.5 py-1.5 rounded-md border border-outline-variant bg-surface text-on-surface font-label text-[11px] font-medium hover:bg-surface-container"
+                                      >
+                                        修改延誤時數
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ) : (
+                                bestAlert.thresholdMinutes !== null &&
+                                bestAlert.delayMinutes !== null && (
+                                  <div className="flex flex-col gap-1.5 pt-0.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <p className="text-[11px] text-on-surface-variant">
+                                        {bestAlert.policyShortName}要延誤{' '}
+                                        {formatDelayDuration(bestAlert.thresholdMinutes)} 才賠，還差{' '}
+                                        {formatDelayDuration(
+                                          Math.max(
+                                            1,
+                                            bestAlert.thresholdMinutes - bestAlert.delayMinutes
+                                          )
+                                        )}
+                                      </p>
+                                      {inboundTaiwan && depDelayMinutes !== null && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openManualDepDelayModal(f)}
+                                          className="text-[11px] font-medium text-primary hover:underline shrink-0"
+                                        >
+                                          修改時數
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div className="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+                                      <div
+                                        className="h-full rounded-full bg-warning transition-all duration-300"
+                                        style={{
+                                          width: `${Math.min(
+                                            100,
+                                            Math.max(
+                                              4,
+                                              Math.round(
+                                                (bestAlert.delayMinutes /
+                                                  bestAlert.thresholdMinutes) *
+                                                  100
+                                              )
+                                            )
+                                          )}%`,
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                )
+                              ))}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
@@ -524,6 +1306,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <section aria-label="今日提醒" className="flex flex-col gap-3">
             <h2 className="font-title text-[16px] font-semibold text-on-surface">今日提醒</h2>
             <div className="grid grid-cols-1 gap-3">
+              {urgentNoticeIncidents.map(({ inc, info }) => (
+                <button
+                  key={inc.id}
+                  type="button"
+                  onClick={() => onOpenIncident(inc.id)}
+                  className="w-full text-left bg-surface rounded-lg p-4 border border-emergency/40 shadow-[0_1px_2px_rgba(31,45,34,0.04)] flex items-center justify-between gap-3 hover:border-emergency transition-colors duration-150 min-h-[68px]"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="w-10 h-10 rounded-md bg-emergency-container text-emergency flex items-center justify-center shrink-0">
+                      <Icon name="schedule" className="text-[20px]" aria-hidden="true" />
+                    </span>
+                    <div className="flex flex-col gap-0.5">
+                      <h3 className="font-title text-[15px] font-semibold text-on-surface">
+                        理賠通知提醒：{inc.item}
+                      </h3>
+                      <p
+                        className={`font-body text-[12px] font-medium ${
+                          info.isUrgent ? 'text-emergency' : 'text-on-surface-variant'
+                        }`}
+                      >
+                        {info.label}（點擊前往準備）
+                      </p>
+                    </div>
+                  </div>
+                  <Icon name="chevron_right" className="text-[20px] text-on-surface-variant shrink-0" aria-hidden="true" />
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={() =>
@@ -1045,100 +1854,542 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <Icon name="close" className="text-[20px]" />
               </button>
             </div>
-            <form onSubmit={(e) => void handleFlightSubmit(e)} className="flex flex-col gap-3">
-              <div className="grid grid-cols-2 gap-3">
+
+            {flightInputMode === 'search' ? (
+              <div className="flex flex-col gap-3">
+                <p className="text-[11px] text-on-surface-variant bg-surface-container-low rounded-md px-3 py-2 border border-outline-variant">
+                  班表資料來自交通部 TDX，只包含台灣機場起降的定期航班。
+                </p>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {(['去程', '回程'] as const).map((legOption) => (
+                    <button
+                      key={legOption}
+                      type="button"
+                      onClick={() => applyFlightSearchDefaultsForLeg(legOption)}
+                      className={`py-2 px-3 rounded-md text-[13px] font-semibold border transition-colors ${
+                        flightLeg === legOption
+                          ? 'bg-primary text-on-primary border-primary'
+                          : 'bg-surface-container-low text-on-surface border-outline-variant hover:bg-surface-container'
+                      }`}
+                    >
+                      {legOption}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => void handleSearchSchedules(e)}
+                  className="flex flex-col gap-3"
+                >
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[12px] font-medium text-on-surface-variant">
+                      出發日期
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={flightDate}
+                      onChange={(e) => {
+                        setFlightDate(e.target.value);
+                        setSelectedSchedule(null);
+                      }}
+                      className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[12px] font-medium text-on-surface-variant">
+                        出發機場
+                      </label>
+                      <input
+                        type="text"
+                        value={departureAirport}
+                        onChange={(e) => {
+                          setDepartureAirport(e.target.value);
+                          setSelectedSchedule(null);
+                        }}
+                        placeholder="TPE"
+                        className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[12px] font-medium text-on-surface-variant">
+                        目的地城市／機場
+                      </label>
+                      <input
+                        type="text"
+                        list="common-airports-list"
+                        value={arrivalAirport}
+                        onChange={(e) => {
+                          setArrivalAirport(e.target.value);
+                          setSelectedSchedule(null);
+                        }}
+                        placeholder="NRT 或 東京"
+                        className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                      />
+                      <datalist id="common-airports-list">
+                        {COMMON_AIRPORT_OPTIONS.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {COMMON_AIRPORT_OPTIONS.slice(0, 6).map((opt) => (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => {
+                          if (flightLeg === '回程') {
+                            setDepartureAirport(opt.code);
+                          } else {
+                            setArrivalAirport(opt.code);
+                          }
+                          setSelectedSchedule(null);
+                        }}
+                        className="px-2 py-1 rounded bg-surface-container-low border border-outline-variant text-[11px] font-medium text-on-surface-variant hover:bg-surface-container"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[12px] font-medium text-on-surface-variant">
+                      航班號碼（選填）
+                    </label>
+                    <input
+                      type="text"
+                      value={searchFlightNo}
+                      onChange={(e) => setSearchFlightNo(e.target.value)}
+                      placeholder="例如：BR198、CI100"
+                      className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-[13px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                    />
+                  </div>
+
+                  {searchScheduleError && (
+                    <p className="text-[12px] text-emergency">{searchScheduleError}</p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={searchingSchedules}
+                    className="w-full py-2.5 px-4 rounded-md bg-primary-container text-on-primary-container font-label text-[13px] font-semibold hover:bg-secondary-container disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Icon name="search" className="text-[18px]" aria-hidden="true" />
+                    <span>{searchingSchedules ? '搜尋班表中…' : '搜尋航班'}</span>
+                  </button>
+                </form>
+
+                {hasSearchedSchedules && (
+                  <div className="flex flex-col gap-2 pt-2 border-t border-outline-variant">
+                    {searchResults.length === 0 ? (
+                      <div className="rounded-md bg-surface-container-low border border-outline-variant p-3 text-center flex flex-col gap-1.5">
+                        <p className="text-[13px] font-medium text-on-surface">找不到這班航班</p>
+                        <p className="text-[11px] text-on-surface-variant">
+                          如果是包機或國外轉機航段，可改用手動填寫。
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScheduledDeparture('');
+                            setScheduledArrival('');
+                            setFlightInputMode('manual');
+                          }}
+                          className="text-[12px] font-semibold text-primary hover:underline mt-0.5"
+                        >
+                          手動輸入
+                        </button>
+                      </div>
+                    ) : (
+                      <ul className="flex flex-col gap-1.5 max-h-52 overflow-y-auto pr-0.5">
+                        {searchResults.map((item) => {
+                          const isSelected =
+                            selectedSchedule?.flightNo === item.flightNo &&
+                            selectedSchedule?.departureTime === item.departureTime;
+                          return (
+                            <li key={`${item.flightNo}-${item.departureTime}`}>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectSchedule(item)}
+                                className={`w-full text-left rounded-md border px-3 py-2.5 transition-colors flex items-center justify-between gap-2 ${
+                                  isSelected
+                                    ? 'border-primary bg-primary-container/60'
+                                    : 'border-outline-variant bg-surface-container-low hover:bg-surface-container'
+                                }`}
+                              >
+                                <div className="flex flex-col gap-0.5 min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-[13px] font-bold text-on-surface">
+                                      {item.flightNo}
+                                    </span>
+                                    <span className="text-[12px] text-on-surface-variant truncate">
+                                      {item.airlineName}
+                                    </span>
+                                  </div>
+                                  <span className="font-mono text-[11px] text-on-surface-variant">
+                                    {item.departureAirport} → {item.arrivalAirport}
+                                  </span>
+                                </div>
+                                <div className="text-right shrink-0 font-mono text-[12px] font-semibold text-on-surface tabular-nums">
+                                  {item.departureTime} – {item.arrivalTime}
+                                  {item.isNextDay && (
+                                    <span className="ml-1 px-1 py-0.5 rounded bg-warning-container text-on-warning-container text-[10px]">
+                                      +1
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {selectedSchedule && (
+                  <form
+                    onSubmit={(e) => void handleFlightSubmit(e)}
+                    className="flex flex-col gap-2 pt-2 border-t border-outline-variant"
+                  >
+                    <div className="rounded-md bg-secondary-container/40 border border-secondary/30 px-3 py-2 text-[12px] text-on-surface flex items-center justify-between gap-2">
+                      <span>
+                        已選擇：<strong className="font-mono">{selectedSchedule.flightNo}</strong>（
+                        {selectedSchedule.departureAirport} → {selectedSchedule.arrivalAirport}，
+                        {selectedSchedule.departureTime}–{selectedSchedule.arrivalTime}
+                        {selectedSchedule.isNextDay ? ' +1' : ''}）
+                      </span>
+                    </div>
+                    {flightFormError && (
+                      <p className="text-[12px] text-emergency">{flightFormError}</p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={flightSubmitting}
+                      className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 disabled:opacity-60"
+                    >
+                      {flightSubmitting ? '儲存中…' : '新增'}
+                    </button>
+                  </form>
+                )}
+
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduledDeparture('');
+                      setScheduledArrival('');
+                      setFlightInputMode('manual');
+                    }}
+                    className="text-[12px] text-on-surface-variant hover:text-primary underline"
+                  >
+                    找不到或想自行填寫？改用手動輸入
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleFlightSubmit(e)} className="flex flex-col gap-3">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setFlightInputMode('search')}
+                    className="text-[12px] font-medium text-primary hover:underline"
+                  >
+                    改用 TDX 班表搜尋
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[12px] font-medium text-on-surface-variant">班機號碼</label>
+                    <input
+                      type="text"
+                      required
+                      value={flightCode}
+                      onChange={(e) => setFlightCode(e.target.value)}
+                      placeholder="例如：CI100"
+                      className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[12px] font-medium text-on-surface-variant">航段</label>
+                    <select
+                      value={flightLeg}
+                      onChange={(e) => setFlightLeg(e.target.value)}
+                      className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
+                    >
+                      {FLIGHT_LEG_OPTIONS.map((leg) => (
+                        <option key={leg} value={leg}>
+                          {leg}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[12px] font-medium text-on-surface-variant">班機號碼</label>
+                  <label className="text-[12px] font-medium text-on-surface-variant">日期</label>
                   <input
-                    type="text"
+                    type="date"
                     required
-                    value={flightCode}
-                    onChange={(e) => setFlightCode(e.target.value)}
-                    placeholder="例如：CI100"
+                    value={flightDate}
+                    onChange={(e) => setFlightDate(e.target.value)}
+                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[12px] font-medium text-on-surface-variant">出發機場</label>
+                    <input
+                      type="text"
+                      value={departureAirport}
+                      onChange={(e) => setDepartureAirport(e.target.value)}
+                      placeholder="TPE"
+                      className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[12px] font-medium text-on-surface-variant">抵達機場</label>
+                    <input
+                      type="text"
+                      value={arrivalAirport}
+                      onChange={(e) => setArrivalAirport(e.target.value)}
+                      placeholder="NRT"
+                      className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[12px] font-medium text-on-surface-variant">預定出發時間</label>
+                    <input
+                      type="time"
+                      value={scheduledDeparture.includes('T') ? '' : scheduledDeparture}
+                      onChange={(e) => setScheduledDeparture(e.target.value)}
+                      className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[12px] font-medium text-on-surface-variant">預定抵達時間</label>
+                    <input
+                      type="time"
+                      value={scheduledArrival.includes('T') ? '' : scheduledArrival}
+                      onChange={(e) => setScheduledArrival(e.target.value)}
+                      className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-on-surface-variant">
+                  新增後狀態為「尚未更新」，台灣機場起降航班可透過 TDX 查詢即時狀態。
+                </p>
+                {flightFormError && (
+                  <p className="text-[12px] text-emergency">{flightFormError}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={flightSubmitting}
+                  className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 disabled:opacity-60 mt-1"
+                >
+                  {flightSubmitting ? '儲存中…' : '新增航班'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Report Non-Taiwan Flight Delay/Cancellation Modal */}
+      {reportingFlight && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="回報延誤／取消"
+          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-[18px] font-bold text-on-surface">
+                回報延誤／取消（{reportingFlight.flightCode}）
+              </h2>
+              <button
+                type="button"
+                onClick={() => setReportingFlight(null)}
+                aria-label="關閉視窗"
+                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+              >
+                <Icon name="close" className="text-[20px]" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleReportFlightSubmit(e)} className="flex flex-col gap-3">
+              <div className="grid grid-cols-2 gap-2">
+                {(['延誤', '取消'] as const).map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      setReportStatus(opt);
+                      setReportError(null);
+                    }}
+                    className={`py-2.5 px-3 rounded-md text-[13px] font-semibold border transition-colors ${
+                      reportStatus === opt
+                        ? 'bg-primary text-on-primary border-primary'
+                        : 'bg-surface-container-low text-on-surface border-outline-variant hover:bg-surface-container'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+              {reportStatus === '延誤' && (
+                <div className="flex flex-col gap-1">
+                  <label className="text-[12px] font-medium text-on-surface-variant">
+                    延誤時數（小時）
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    inputMode="decimal"
+                    required
+                    value={reportDelayHours}
+                    onChange={(e) => setReportDelayHours(e.target.value)}
+                    placeholder="例如：4 或 2.5"
                     className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
                   />
                 </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[12px] font-medium text-on-surface-variant">航段</label>
-                  <select
-                    value={flightLeg}
-                    onChange={(e) => setFlightLeg(e.target.value)}
-                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] text-on-surface focus:border-primary focus:outline-none"
-                  >
-                    {FLIGHT_LEG_OPTIONS.map((leg) => (
-                      <option key={leg} value={leg}>
-                        {leg}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+              )}
+              {reportError && <p className="text-[12px] text-emergency">{reportError}</p>}
+              <button
+                type="submit"
+                disabled={reportSubmitting}
+                className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 disabled:opacity-60 mt-1"
+              >
+                {reportSubmitting ? '儲存中…' : '儲存回報'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Departure Delay Modal for Inbound Taiwan Flights */}
+      {manualDepDelayFlight && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="手動輸入起飛延誤時數"
+          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-4 shadow-[0_6px_20px_rgba(31,45,34,0.10)]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-[18px] font-bold text-on-surface">
+                輸入起飛延誤時數（{manualDepDelayFlight.flightCode}）
+              </h2>
+              <button
+                type="button"
+                onClick={() => setManualDepDelayFlight(null)}
+                aria-label="關閉視窗"
+                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+              >
+                <Icon name="close" className="text-[20px]" />
+              </button>
+            </div>
+            <p className="text-[12px] text-on-surface-variant leading-relaxed">
+              請依航空公司開立的延誤證明，填寫實際的「起飛延誤」小時數，系統將依此判斷保單理賠門檻。
+            </p>
+            <form
+              onSubmit={(e) => void handleManualDepDelaySubmit(e)}
+              className="flex flex-col gap-3"
+            >
               <div className="flex flex-col gap-1">
-                <label className="text-[12px] font-medium text-on-surface-variant">日期</label>
+                <label className="text-[12px] font-medium text-on-surface-variant">
+                  起飛延誤時數（小時）
+                </label>
                 <input
-                  type="date"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  inputMode="decimal"
                   required
-                  value={flightDate}
-                  onChange={(e) => setFlightDate(e.target.value)}
-                  className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                  value={manualDepDelayHours}
+                  onChange={(e) => setManualDepDelayHours(e.target.value)}
+                  placeholder="例如：4 或 2.5"
+                  className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-[12px] font-medium text-on-surface-variant">出發機場</label>
-                  <input
-                    type="text"
-                    value={departureAirport}
-                    onChange={(e) => setDepartureAirport(e.target.value)}
-                    placeholder="TPE"
-                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[12px] font-medium text-on-surface-variant">抵達機場</label>
-                  <input
-                    type="text"
-                    value={arrivalAirport}
-                    onChange={(e) => setArrivalAirport(e.target.value)}
-                    placeholder="NRT"
-                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[14px] font-mono text-on-surface focus:border-primary focus:outline-none"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-[12px] font-medium text-on-surface-variant">預定出發時間</label>
-                  <input
-                    type="time"
-                    value={scheduledDeparture}
-                    onChange={(e) => setScheduledDeparture(e.target.value)}
-                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[12px] font-medium text-on-surface-variant">預定抵達時間</label>
-                  <input
-                    type="time"
-                    value={scheduledArrival}
-                    onChange={(e) => setScheduledArrival(e.target.value)}
-                    className="rounded-md border border-outline-variant bg-surface-container-low px-3 py-2.5 text-[13px] text-on-surface focus:border-primary focus:outline-none"
-                  />
-                </div>
-              </div>
-              <p className="text-[11px] text-on-surface-variant">
-                新增後狀態預設為「正常」，之後可於首頁手動更新航班狀態。
-              </p>
-              {flightFormError && (
-                <p className="text-[12px] text-emergency">{flightFormError}</p>
+              {manualDepDelayError && (
+                <p className="text-[12px] text-emergency">{manualDepDelayError}</p>
               )}
               <button
                 type="submit"
-                disabled={flightSubmitting}
+                disabled={manualDepDelaySubmitting}
                 className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 disabled:opacity-60 mt-1"
               >
-                {flightSubmitting ? '儲存中…' : '新增航班'}
+                {manualDepDelaySubmitting ? '儲存中…' : '儲存並比對門檻'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Flight Info Modal (ⓘ) */}
+      {infoFlight && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="航班資料說明"
+          className="fixed inset-0 z-50 bg-on-surface/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full max-w-md bg-surface rounded-t-[10px] sm:rounded-[10px] border border-outline-variant p-5 flex flex-col gap-3 shadow-[0_6px_20px_rgba(31,45,34,0.10)]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-[17px] font-bold text-on-surface">
+                航班資料說明（{infoFlight.flightCode}）
+              </h2>
+              <button
+                type="button"
+                onClick={() => setInfoFlight(null)}
+                aria-label="關閉視窗"
+                className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant"
+              >
+                <Icon name="close" className="text-[20px]" />
+              </button>
+            </div>
+            <div className="flex flex-col gap-2.5 text-[13px] text-on-surface leading-relaxed">
+              <div className="rounded-md bg-surface-container-low border border-outline-variant px-3 py-2 flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-on-surface-variant">資料來源</span>
+                  <span className="font-medium">
+                    {infoFlight.source === 'user' ? '使用者回報' : '交通部 TDX'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-on-surface-variant">最後更新時間</span>
+                  <span className="font-mono text-[12px] tabular-nums">
+                    {infoFlight.updatedAt
+                      ? formatEvidenceTimestamp(infoFlight.updatedAt)
+                      : '尚未更新'}
+                  </span>
+                </div>
+              </div>
+              <p className="text-[12px] text-on-surface-variant">
+                <strong className="text-on-surface">理賠計算方式：</strong>
+                保險公司的班機延誤是以「起飛延誤」（表定起飛到實際起飛的時間）計算，而非抵達時間。
+              </p>
+              <p className="text-[12px] text-on-surface-variant">
+                <strong className="text-on-surface">為什麼回程航班查不到起飛時間：</strong>
+                交通部 TDX 僅提供台灣機場的起降即時資料，從國外飛回台灣的航班只查得到抵達台灣的時間，無法得知在國外機場起飛時的延誤。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInfoFlight(null)}
+              className="w-full py-2.5 px-4 rounded-md bg-primary text-on-primary font-label text-[14px] font-semibold hover:opacity-95 mt-1"
+            >
+              我知道了
+            </button>
           </div>
         </div>
       )}

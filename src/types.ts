@@ -57,7 +57,17 @@ export interface Flight {
   actualDeparture?: string;
   scheduledArrival: string;
   actualArrival?: string;
-  status: FlightStatus;
+  status: FlightStatus | null;
+  source?: string;
+  updatedAt?: string;
+}
+
+export interface CreateIncidentPreset {
+  userPolicyId: string;
+  item: string;
+  flightId: string;
+  delayHours: number | null;
+  occurredAt: string;
 }
 
 export interface CreateTripInput {
@@ -452,4 +462,18 @@ export interface PolicyCatalogData {
   coverageItemRefs: DbCoverageItemRef[];
   companies: DbCompany[];
 }
+
+export interface FlightScheduleOption {
+  airlineCode: string;
+  airlineName: string;
+  flightNo: string;
+  departureAirport: string;
+  arrivalAirport: string;
+  departureTime: string;
+  arrivalTime: string;
+  isNextDay: boolean;
+  scheduledDeparture: string;
+  scheduledArrival: string;
+}
+
 

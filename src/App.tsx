@@ -36,6 +36,7 @@ import {
 } from './services/emergencyContactService';
 import {
   createIncident,
+  deleteEvidenceFile,
   fetchChecklistsByIncidents,
   fetchEvidenceByIncidents,
   fetchIncidents,
@@ -52,9 +53,13 @@ import {
 import {
   createFlight,
   createTrip,
+  deleteFlight,
   fetchUpcomingTripWithFlights,
+  fetchUserTrips,
   joinTripByCode,
-  updateFlightStatus,
+  refreshFlightStatus,
+  reportFlightIssue,
+  saveManualDepartureDelay,
 } from './services/tripService';
 import {
   createUserPolicy,
@@ -79,6 +84,7 @@ import type {
   CoverageCategory,
   CreateFlightInput,
   CreateIncidentInput,
+  CreateIncidentPreset,
   CreateTripInput,
   CreateUserPolicyInput,
   DailyCheckin,
@@ -150,6 +156,7 @@ export default function App() {
 
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => getCurrentUser());
   const [trip, setTrip] = useState<Trip | null>(null);
+  const [userTrips, setUserTrips] = useState<Trip[]>([]);
   const [flights, setFlights] = useState<Flight[]>([]);
   const [tripLoading, setTripLoading] = useState<boolean>(false);
   const [tripError, setTripError] = useState<string | null>(null);
@@ -201,6 +208,14 @@ export default function App() {
   const [incidents, setIncidents] = useState<DbIncident[]>([]);
   const [checklistItems, setChecklistItems] = useState<DbIncidentChecklistItem[]>([]);
   const [evidenceFiles, setEvidenceFiles] = useState<DbEvidenceRow[]>([]);
+  const [focusIncidentId, setFocusIncidentId] = useState<string | null>(null);
+  const [createIncidentPreset, setCreateIncidentPreset] = useState<CreateIncidentPreset | null>(
+    null
+  );
+  const [delayHoursByFlightId, setDelayHoursByFlightId] = useState<Record<string, number>>({});
+  const [delayMetaByFlightId, setDelayMetaByFlightId] = useState<
+    Record<string, { delayMinutes: number; isEstimated: boolean }>
+  >({});
   const [dailyCheckins, setDailyCheckins] = useState<DailyCheckin[]>([]);
   const [userSettings, setUserSettings] = useState<UserSettings>(() => ({
     ...DEFAULT_USER_SETTINGS,
@@ -231,12 +246,17 @@ export default function App() {
     setTripLoading(true);
     setTripError(null);
     try {
-      const { trip: nextTrip, flights: nextFlights } = await fetchUpcomingTripWithFlights();
+      const [{ trip: nextTrip, flights: nextFlights }, allTrips] = await Promise.all([
+        fetchUpcomingTripWithFlights(),
+        fetchUserTrips(),
+      ]);
       setTrip(nextTrip);
       setFlights(nextFlights);
+      setUserTrips(allTrips);
     } catch (err) {
       setTrip(null);
       setFlights([]);
+      setUserTrips([]);
       setTripError(err instanceof Error ? err.message : '無法讀取旅程資料，請稍後再試。');
     } finally {
       setTripLoading(false);
@@ -248,6 +268,7 @@ export default function App() {
       void loadTripData();
     } else {
       setTrip(null);
+      setUserTrips([]);
       setFlights([]);
       setTripError(null);
       setTripLoading(false);
@@ -536,11 +557,61 @@ export default function App() {
     [showToast]
   );
 
-  const handleUpdateFlightStatus = useCallback(
-    async (flightId: string, status: FlightStatus) => {
-      const updated = await updateFlightStatus(flightId, status);
+  const handleReportFlightIssue = useCallback(
+    async (flight: Flight, issue: { status: '延誤' | '取消'; delayHours?: number }) => {
+      const updated = await reportFlightIssue(flight, issue);
       setFlights((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
-      showToast(`已將 ${updated.flightCode} 狀態更新為「${updated.status}」`);
+      showToast(`已回報 ${updated.flightCode} 狀態為「${updated.status}」`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteFlight = useCallback(
+    async (flightId: string) => {
+      await deleteFlight(flightId);
+      setFlights((prev) => prev.filter((f) => f.id !== flightId));
+      showToast('已刪除航班');
+    },
+    [showToast]
+  );
+
+  const handleSaveManualDepartureDelay = useCallback(
+    async (flight: Flight, delayHours: number) => {
+      const updated = await saveManualDepartureDelay(flight, delayHours);
+      setFlights((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+      showToast(`已儲存 ${updated.flightCode} 起飛延誤時數`);
+    },
+    [showToast]
+  );
+
+  const handleRefreshFlightStatus = useCallback(
+    async (flightId: string, silent = false) => {
+      try {
+        const {
+          flight: updated,
+          delayHours,
+          delayMinutes,
+          isEstimatedDelay,
+        } = await refreshFlightStatus(flightId);
+        setFlights((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+        if (delayHours !== null) {
+          setDelayHoursByFlightId((prev) => ({ ...prev, [flightId]: delayHours }));
+        }
+        if (delayMinutes !== null) {
+          setDelayMetaByFlightId((prev) => ({
+            ...prev,
+            [flightId]: { delayMinutes, isEstimated: isEstimatedDelay },
+          }));
+        }
+        if (!silent) {
+          showToast(`已更新 ${updated.flightCode} 即時狀態：${updated.status || '尚未更新'}`);
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : '更新航班狀態失敗');
+        }
+        throw err;
+      }
     },
     [showToast]
   );
@@ -777,8 +848,12 @@ export default function App() {
   );
 
   const handleUpdateIncidentStatus = useCallback(
-    async (incidentId: string, status: ClaimStatus) => {
-      const updated = await updateIncidentStatus(incidentId, status);
+    async (
+      incidentId: string,
+      status: ClaimStatus,
+      extra?: { paidAt?: string | null; paidAmount?: number | null }
+    ) => {
+      const updated = await updateIncidentStatus(incidentId, status, extra);
       setIncidents((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
       showToast(`已將理賠狀態更新為「${updated.status}」`);
     },
@@ -802,7 +877,33 @@ export default function App() {
       docType: string;
       checklistId?: string;
     }) => {
-      const { evidence, updatedChecklist } = await uploadEvidenceFile(params);
+      let lat: number | null = null;
+      let lng: number | null = null;
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        try {
+          const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              timeout: 3000,
+              enableHighAccuracy: true,
+            });
+          });
+          lat = pos.coords.latitude;
+          lng = pos.coords.longitude;
+        } catch {
+          // Ignore if location permission is denied or unavailable
+        }
+      }
+
+      const takenAt = params.file.lastModified
+        ? new Date(params.file.lastModified).toISOString()
+        : new Date().toISOString();
+
+      const { evidence, updatedChecklist } = await uploadEvidenceFile({
+        ...params,
+        takenAt,
+        lat,
+        lng,
+      });
       setEvidenceFiles((prev) => [evidence, ...prev]);
       if (updatedChecklist) {
         setChecklistItems((prev) =>
@@ -810,6 +911,21 @@ export default function App() {
         );
       }
       showToast('已上傳照片至證據收納夾！');
+    },
+    [showToast]
+  );
+
+  const handleDeleteEvidence = useCallback(
+    async (evidenceId: string) => {
+      const { deletedEvidenceId, updatedChecklists } = await deleteEvidenceFile(evidenceId);
+      setEvidenceFiles((prev) => prev.filter((ev) => ev.id !== deletedEvidenceId));
+      if (updatedChecklists.length > 0) {
+        const updatedMap = new Map(updatedChecklists.map((c) => [c.id, c]));
+        setChecklistItems((prev) =>
+          prev.map((item) => updatedMap.get(item.id) ?? item)
+        );
+      }
+      showToast('已刪除照片');
     },
     [showToast]
   );
@@ -956,11 +1072,27 @@ export default function App() {
           onRetryTrip={() => void loadTripData()}
           onCreateTrip={handleCreateTrip}
           onCreateFlight={handleCreateFlight}
-          onUpdateFlightStatus={handleUpdateFlightStatus}
+          onReportFlightIssue={handleReportFlightIssue}
+          onSaveManualDepartureDelay={handleSaveManualDepartureDelay}
+          onDeleteFlight={handleDeleteFlight}
+          onRefreshFlight={handleRefreshFlightStatus}
+          delayHoursByFlightId={delayHoursByFlightId}
+          delayMetaByFlightId={delayMetaByFlightId}
           onJoinTripByCode={handleJoinTripByCode}
           authUser={authUser}
           userPolicy={userPolicy}
+          userPolicies={userPolicies}
+          policyCatalog={policyCatalog}
           emergencyContacts={emergencyContacts}
+          incidents={incidents}
+          onOpenIncident={(incidentId) => {
+            setFocusIncidentId(incidentId);
+            handleNavigate('claims');
+          }}
+          onCreateClaimFromFlight={(preset) => {
+            setCreateIncidentPreset(preset);
+            handleNavigate('claims');
+          }}
           dailyCheckins={dailyCheckins}
           companions={companions}
           coverageItems={COVERAGE_ITEMS}
@@ -1018,12 +1150,17 @@ export default function App() {
       <div className={screen === 'claims' ? '' : 'hidden'}>
         <ClaimsView
           trip={trip}
+          userTrips={userTrips}
           flights={flights}
           primaryFlight={primaryFlight}
           userPolicy={userPolicy}
           userPolicies={userPolicies}
           policyCatalog={policyCatalog}
           incidents={incidents}
+          focusIncidentId={focusIncidentId}
+          onClearFocusIncident={() => setFocusIncidentId(null)}
+          createIncidentPreset={createIncidentPreset}
+          onClearCreateIncidentPreset={() => setCreateIncidentPreset(null)}
           checklistItems={checklistItems}
           evidenceFiles={evidenceFiles}
           isAuthenticated={isAuthenticated}
@@ -1031,6 +1168,7 @@ export default function App() {
           onCreateIncident={handleCreateIncident}
           onUpdateIncidentStatus={handleUpdateIncidentStatus}
           onUploadEvidence={handleUploadEvidence}
+          onDeleteEvidence={handleDeleteEvidence}
           onNavigate={handleNavigate}
           onShowToast={showToast}
         />
@@ -1056,8 +1194,11 @@ export default function App() {
           incidents={incidents}
           checklistItems={checklistItems}
           evidenceFiles={evidenceFiles}
+          userPolicies={userPolicies}
+          policyCatalog={policyCatalog}
           onToggleChecklistItem={handleToggleChecklistItem}
           onUploadEvidence={handleUploadEvidence}
+          onDeleteEvidence={handleDeleteEvidence}
           onNavigate={handleNavigate}
           onShowToast={showToast}
         />

@@ -358,6 +358,743 @@ app.post('/api/recommend', async (req, res) => {
   }
 });
 
+function getUserSupabaseClient(authHeader: string | undefined): SupabaseClient | null {
+  const url = process.env.VITE_SUPABASE_URL;
+  const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key || !authHeader) {
+    return null;
+  }
+  return createClient(url, key, {
+    global: {
+      headers: {
+        Authorization: authHeader,
+      },
+    },
+  });
+}
+
+let tdxTokenCache: { token: string; expiresAtMs: number } | null = null;
+let tdxTokenPromise: Promise<string> | null = null;
+
+async function getTdxAccessToken(): Promise<string> {
+  const clientId = process.env.TDX_CLIENT_ID?.trim();
+  const clientSecret = process.env.TDX_CLIENT_SECRET?.trim();
+  console.log(
+    `[TDX Token] TDX_CLIENT_ID: ${clientId ? '有' : '沒有'}, TDX_CLIENT_SECRET: ${
+      clientSecret ? '有' : '沒有'
+    }`
+  );
+  if (!clientId || !clientSecret) {
+    throw new Error('尚未設定 TDX_CLIENT_ID 或 TDX_CLIENT_SECRET，無法查詢即時航班。');
+  }
+
+  // Reuse cached token until 5 minutes before expiration
+  if (tdxTokenCache && Date.now() < tdxTokenCache.expiresAtMs - 5 * 60 * 1000) {
+    console.log('[TDX Token] 使用記憶體快取 token (HTTP 狀態碼: 200 cached)');
+    return tdxTokenCache.token;
+  }
+
+  if (tdxTokenPromise) {
+    return tdxTokenPromise;
+  }
+
+  tdxTokenPromise = (async () => {
+    const body = new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: clientId,
+      client_secret: clientSecret,
+    });
+
+    const tokenRes = await fetch(
+      'https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: body.toString(),
+      }
+    );
+
+    console.log(`[TDX Token] 取得 token HTTP 狀態碼: ${tokenRes.status}`);
+
+    if (!tokenRes.ok) {
+      const errText = await tokenRes.text();
+      throw new Error(`取得 TDX Token 失敗（HTTP ${tokenRes.status}）：${errText}`);
+    }
+
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      expires_in?: number;
+    };
+    if (!tokenData.access_token) {
+      throw new Error('TDX 回傳的 Token 格式無效。');
+    }
+
+    const expiresInSec = typeof tokenData.expires_in === 'number' ? tokenData.expires_in : 86400;
+    tdxTokenCache = {
+      token: tokenData.access_token,
+      expiresAtMs: Date.now() + expiresInSec * 1000,
+    };
+    return tdxTokenCache.token;
+  })();
+
+  try {
+    return await tdxTokenPromise;
+  } finally {
+    tdxTokenPromise = null;
+  }
+}
+
+interface TdxScheduleRaw {
+  AirlineID?: string;
+  AirlineName?: string | { Zh_tw?: string; En?: string };
+  FlightNumber?: string;
+  DepartureAirportID?: string;
+  ArrivalAirportID?: string;
+  DepartureTime?: string;
+  ArrivalTime?: string;
+  ScheduleStartDate?: string;
+  ScheduleEndDate?: string;
+  Monday?: boolean | number;
+  Tuesday?: boolean | number;
+  Wednesday?: boolean | number;
+  Thursday?: boolean | number;
+  Friday?: boolean | number;
+  Saturday?: boolean | number;
+  Sunday?: boolean | number;
+}
+
+const SCHEDULE_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+let tdxScheduleCache: { data: TdxScheduleRaw[]; fetchedAtMs: number } | null = null;
+let tdxSchedulePromise: Promise<TdxScheduleRaw[]> | null = null;
+
+async function getTdxInternationalSchedules(): Promise<TdxScheduleRaw[]> {
+  const now = Date.now();
+  if (tdxScheduleCache && now - tdxScheduleCache.fetchedAtMs < SCHEDULE_CACHE_TTL_MS) {
+    return tdxScheduleCache.data;
+  }
+
+  if (tdxSchedulePromise) {
+    return tdxSchedulePromise;
+  }
+
+  tdxSchedulePromise = (async () => {
+    const token = await getTdxAccessToken();
+    const resp = await fetch(
+      'https://tdx.transportdata.tw/api/basic/v2/Air/GeneralSchedule/International?$format=JSON',
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+      }
+    );
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`查詢 TDX 國際定期班表失敗 (${resp.status})${errText ? `：${errText}` : ''}`);
+    }
+
+    const rows = (await resp.json()) as unknown;
+    const list = Array.isArray(rows) ? (rows as TdxScheduleRaw[]) : [];
+    tdxScheduleCache = {
+      data: list,
+      fetchedAtMs: Date.now(),
+    };
+    return list;
+  })();
+
+  try {
+    return await tdxSchedulePromise;
+  } finally {
+    tdxSchedulePromise = null;
+  }
+}
+
+const AIRPORT_TIMEZONES: Record<string, string> = {
+  TPE: 'Asia/Taipei',
+  TSA: 'Asia/Taipei',
+  KHH: 'Asia/Taipei',
+  RMQ: 'Asia/Taipei',
+  NRT: 'Asia/Tokyo',
+  HND: 'Asia/Tokyo',
+  KIX: 'Asia/Tokyo',
+  FUK: 'Asia/Tokyo',
+  CTS: 'Asia/Tokyo',
+  OKA: 'Asia/Tokyo',
+  NGO: 'Asia/Tokyo',
+  SDJ: 'Asia/Tokyo',
+  ICN: 'Asia/Seoul',
+  GMP: 'Asia/Seoul',
+  PUS: 'Asia/Seoul',
+  CJU: 'Asia/Seoul',
+  HKG: 'Asia/Hong_Kong',
+  MFM: 'Asia/Macau',
+  BKK: 'Asia/Bangkok',
+  DMK: 'Asia/Bangkok',
+  CNX: 'Asia/Bangkok',
+  HKT: 'Asia/Bangkok',
+  SIN: 'Asia/Singapore',
+  KUL: 'Asia/Kuala_Lumpur',
+  PEN: 'Asia/Kuala_Lumpur',
+  MNL: 'Asia/Manila',
+  CEB: 'Asia/Manila',
+  HAN: 'Asia/Ho_Chi_Minh',
+  SGN: 'Asia/Ho_Chi_Minh',
+  DAD: 'Asia/Ho_Chi_Minh',
+  CGK: 'Asia/Jakarta',
+  DPS: 'Asia/Makassar',
+  PVG: 'Asia/Shanghai',
+  SHA: 'Asia/Shanghai',
+  PEK: 'Asia/Shanghai',
+  PKX: 'Asia/Shanghai',
+  CAN: 'Asia/Shanghai',
+  SZX: 'Asia/Shanghai',
+  LAX: 'America/Los_Angeles',
+  SFO: 'America/Los_Angeles',
+  SEA: 'America/Los_Angeles',
+  YVR: 'America/Vancouver',
+  JFK: 'America/New_York',
+  EWR: 'America/New_York',
+  YYZ: 'America/Toronto',
+  LHR: 'Europe/London',
+  CDG: 'Europe/Paris',
+  FRA: 'Europe/Frankfurt',
+  AMS: 'Europe/Amsterdam',
+  VIE: 'Europe/Vienna',
+  FCO: 'Europe/Rome',
+  SYD: 'Australia/Sydney',
+  MEL: 'Australia/Sydney',
+  BNE: 'Australia/Brisbane',
+  AKL: 'Pacific/Auckland',
+};
+
+function getAirportTimezone(iata: string): string {
+  return AIRPORT_TIMEZONES[iata.toUpperCase()] || 'Asia/Taipei';
+}
+
+function addDaysToDateString(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+function getTimeZoneOffsetMinutes(utcDate: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(utcDate);
+
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const hour = get('hour') === 24 ? 0 : get('hour');
+  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), hour, get('minute'), get('second'));
+  return Math.round((asUtc - utcDate.getTime()) / 60000);
+}
+
+function localDateTimeToIso(dateStr: string, timeStr: string, timeZone: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const utcGuess = new Date(Date.UTC(y, m - 1, d, hh || 0, mm || 0, 0));
+  const offsetMin = getTimeZoneOffsetMinutes(utcGuess, timeZone);
+  return new Date(utcGuess.getTime() - offsetMin * 60000).toISOString();
+}
+
+function parseScheduleTime(raw: string | undefined): { time: string; dayOffset: number } | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?(?:\+(\d+))?$/);
+  if (!match) return null;
+  const hh = match[1].padStart(2, '0');
+  const mm = match[2];
+  const dayOffset = match[3] ? Number(match[3]) : 0;
+  return { time: `${hh}:${mm}`, dayOffset };
+}
+
+const WEEKDAY_FIELDS: Array<keyof TdxScheduleRaw> = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+function extractAirlineName(raw: TdxScheduleRaw['AirlineName'], fallbackCode: string): string {
+  if (!raw) return fallbackCode;
+  if (typeof raw === 'string') return raw;
+  return raw.Zh_tw || raw.En || fallbackCode;
+}
+
+app.get('/api/flights/search', async (req, res) => {
+  try {
+    const date = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+    const from = (typeof req.query.from === 'string' ? req.query.from.trim() : 'TPE').toUpperCase();
+    const to = (typeof req.query.to === 'string' ? req.query.to.trim() : '').toUpperCase();
+    const flightNoQuery = (
+      typeof req.query.flightNo === 'string' ? req.query.flightNo.trim() : ''
+    )
+      .replace(/\s+/g, '')
+      .toUpperCase();
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: '請提供有效的出發日期（YYYY-MM-DD）。' });
+      return;
+    }
+
+    if (!to && !flightNoQuery) {
+      res.status(400).json({ error: '請至少輸入目的地機場代碼或航班號碼。' });
+      return;
+    }
+
+    const schedules = await getTdxInternationalSchedules();
+    const weekdayField = WEEKDAY_FIELDS[new Date(`${date}T00:00:00Z`).getUTCDay()];
+
+    const results: Array<{
+      airlineCode: string;
+      airlineName: string;
+      flightNo: string;
+      departureAirport: string;
+      arrivalAirport: string;
+      departureTime: string;
+      arrivalTime: string;
+      isNextDay: boolean;
+      scheduledDeparture: string;
+      scheduledArrival: string;
+    }> = [];
+    const seenKeys = new Set<string>();
+
+    for (const row of schedules) {
+      const depAirport = (row.DepartureAirportID || '').trim().toUpperCase();
+      const arrAirport = (row.ArrivalAirportID || '').trim().toUpperCase();
+      if (from && depAirport !== from) continue;
+      if (to && arrAirport !== to) continue;
+
+      const airlineCode = (row.AirlineID || '').trim().toUpperCase();
+      const rawFlightNum = (row.FlightNumber || '').trim().toUpperCase();
+      if (!airlineCode || !rawFlightNum) continue;
+      const fullFlightNo = rawFlightNum.startsWith(airlineCode)
+        ? rawFlightNum
+        : `${airlineCode}${rawFlightNum}`;
+
+      if (flightNoQuery && fullFlightNo !== flightNoQuery) continue;
+
+      const runsOnDay = row[weekdayField];
+      if (runsOnDay !== true && runsOnDay !== 1) continue;
+
+      const startDate = row.ScheduleStartDate?.slice(0, 10);
+      const endDate = row.ScheduleEndDate?.slice(0, 10);
+      if (startDate && date < startDate) continue;
+      if (endDate && date > endDate) continue;
+
+      const depParsed = parseScheduleTime(row.DepartureTime);
+      const arrParsed = parseScheduleTime(row.ArrivalTime);
+      if (!depParsed || !arrParsed) continue;
+
+      const dedupKey = `${fullFlightNo}-${depAirport}-${arrAirport}-${depParsed.time}`;
+      if (seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+
+      const isNextDay = arrParsed.dayOffset > 0;
+      const arrivalDateStr =
+        arrParsed.dayOffset > 0 ? addDaysToDateString(date, arrParsed.dayOffset) : date;
+
+      results.push({
+        airlineCode,
+        airlineName: extractAirlineName(row.AirlineName, airlineCode),
+        flightNo: fullFlightNo,
+        departureAirport: depAirport,
+        arrivalAirport: arrAirport,
+        departureTime: depParsed.time,
+        arrivalTime: arrParsed.time,
+        isNextDay,
+        scheduledDeparture: localDateTimeToIso(date, depParsed.time, getAirportTimezone(depAirport)),
+        scheduledArrival: localDateTimeToIso(
+          arrivalDateStr,
+          arrParsed.time,
+          getAirportTimezone(arrAirport)
+        ),
+      });
+    }
+
+    results.sort((a, b) => a.departureTime.localeCompare(b.departureTime));
+    res.json({ schedules: results.slice(0, 50) });
+  } catch (err: unknown) {
+    console.error('TDX /api/flights/search error:', err);
+    const msg = err instanceof Error ? err.message : '無法搜尋定期航班班表';
+    res.status(500).json({ error: msg });
+  }
+});
+
+interface TdxFidsFlightRow {
+  FlightDate?: string;
+  FIDSDate?: string;
+  AirlineID?: string;
+  FlightNumber?: string;
+  DepartureAirportID?: string;
+  ArrivalAirportID?: string;
+  ScheduleDepartureTime?: string;
+  EstimatedDepartureTime?: string;
+  ActualDepartureTime?: string;
+  ScheduleArrivalTime?: string;
+  EstimatedArrivalTime?: string;
+  ActualArrivalTime?: string;
+  DepartureRemark?: string;
+  ArrivalRemark?: string;
+}
+
+const TAIWAN_AIRPORTS = new Set([
+  'TPE',
+  'TSA',
+  'KHH',
+  'RMQ',
+  'CYI',
+  'TNN',
+  'TTT',
+  'HUN',
+  'MZG',
+  'KNH',
+  'LZN',
+  'MFK',
+  'GNI',
+  'KYD',
+  'CMJ',
+  'WOT',
+]);
+
+function normalizeFlightNumPart(raw: string): string {
+  const cleaned = raw.trim().toUpperCase().replace(/\s+/g, '');
+  if (/^\d+$/.test(cleaned)) {
+    return String(Number(cleaned));
+  }
+  return cleaned;
+}
+
+function ensureTaipeiOffset(ts: string): string {
+  const trimmed = ts.trim();
+  if (!trimmed) return trimmed;
+  if (/[Zz]|[+-]\d{2}:?\d{2}$/.test(trimmed)) return trimmed;
+  return `${trimmed}+08:00`;
+}
+
+const FIDS_CACHE_TTL_MS = 2 * 60 * 1000;
+const fidsAirportCache = new Map<
+  string,
+  { data: TdxFidsFlightRow[]; fetchedAtMs: number }
+>();
+const fidsAirportInflight = new Map<string, Promise<TdxFidsFlightRow[]>>();
+
+async function getTdxAirportFids(
+  direction: 'Departure' | 'Arrival',
+  airportCode: string,
+  tdxToken: string
+): Promise<TdxFidsFlightRow[]> {
+  const cacheKey = `${direction}:${airportCode}`;
+  const cached = fidsAirportCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAtMs < FIDS_CACHE_TTL_MS) {
+    console.log(`[TDX Refresh] 使用 2 分鐘快取: ${cacheKey} (${cached.data.length} 筆)`);
+    return cached.data;
+  }
+
+  const inflight = fidsAirportInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+
+  const tdxUrl = `https://tdx.transportdata.tw/api/basic/v2/Air/FIDS/Airport/${direction}/${airportCode}?$format=JSON`;
+  const promise = (async () => {
+    console.log(`[TDX Refresh] 實際呼叫 TDX 網址: ${tdxUrl}`);
+    const tdxRes = await fetch(tdxUrl, {
+      headers: {
+        Authorization: `Bearer ${tdxToken}`,
+        Accept: 'application/json',
+      },
+    });
+    console.log(`[TDX Refresh] TDX FIDS HTTP 狀態碼: ${tdxRes.status}`);
+
+    if (!tdxRes.ok) {
+      const errText = await tdxRes.text();
+      console.log(`[TDX Refresh] TDX 錯誤內容: ${errText}`);
+      throw new Error(`查詢 TDX 航班失敗（HTTP ${tdxRes.status}）：${errText || '請稍後再試'}`);
+    }
+
+    const rows = (await tdxRes.json()) as TdxFidsFlightRow[];
+    const list = Array.isArray(rows) ? rows : [];
+    const firstRowKeys =
+      list.length > 0 && list[0] && typeof list[0] === 'object' ? Object.keys(list[0]) : [];
+    console.log(`[TDX Refresh] TDX 回傳筆數: ${list.length}`);
+    console.log(`[TDX Refresh] 第一筆資料所有欄位名稱: ${JSON.stringify(firstRowKeys)}`);
+
+    fidsAirportCache.set(cacheKey, { data: list, fetchedAtMs: Date.now() });
+    return list;
+  })();
+
+  fidsAirportInflight.set(cacheKey, promise);
+  try {
+    return await promise;
+  } finally {
+    fidsAirportInflight.delete(cacheKey);
+  }
+}
+
+function getTaipeiDateStr(offsetDays = 0): string {
+  const now = new Date();
+  const taipeiStr = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }); // YYYY-MM-DD
+  const [y, m, d] = taipeiStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function splitFlightCode(flightNo: string): { airlineId: string; flightNumber: string } | null {
+  const normalized = flightNo.trim().toUpperCase().replace(/\s+/g, '');
+  const match = normalized.match(/^([A-Z0-9]{2})(\d+[A-Z]?)$/);
+  if (!match) return null;
+  return { airlineId: match[1], flightNumber: match[2] };
+}
+
+app.post('/api/flights/:flightId/refresh', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: '請先登入後再更新航班狀態。' });
+      return;
+    }
+
+    const userSupabase = getUserSupabaseClient(authHeader);
+    if (!userSupabase) {
+      res.status(503).json({
+        error: '尚未設定 Supabase 環境變數，無法存取航班資料。',
+      });
+      return;
+    }
+
+    const { flightId } = req.params;
+    const { data: flightRow, error: fetchError } = await userSupabase
+      .from('trip_flights')
+      .select(
+        'id, trip_id, flight_no, flight_date, leg, departure_airport, arrival_airport, scheduled_departure, actual_departure, scheduled_arrival, landed_at, status, source, updated_at'
+      )
+      .eq('id', flightId)
+      .maybeSingle();
+
+    if (fetchError) {
+      res.status(500).json({ error: `讀取航班資料失敗：${fetchError.message}` });
+      return;
+    }
+    if (!flightRow) {
+      res.status(404).json({ error: '找不到這筆航班資料。' });
+      return;
+    }
+
+    const yesterday = getTaipeiDateStr(-1);
+    const tomorrow = getTaipeiDateStr(1);
+    const flightDate = String(flightRow.flight_date || '').slice(0, 10);
+
+    if (!flightDate || flightDate < yesterday || flightDate > tomorrow) {
+      res.status(400).json({
+        error: '起飛前一天才查得到即時狀態，目前尚無即時資料。',
+      });
+      return;
+    }
+
+    const parts = splitFlightCode(String(flightRow.flight_no || ''));
+    console.log(
+      `[TDX Refresh] flightId=${flightId}, DB flight_no="${flightRow.flight_no}", flight_date="${flightDate}", 拆解結果=${
+        parts ? `AirlineID="${parts.airlineId}", FlightNumber="${parts.flightNumber}"` : 'null'
+      }`
+    );
+    if (!parts) {
+      res.status(400).json({
+        error: `無法解析航班編號「${flightRow.flight_no}」，請確認格式（例如 BR108、CI100）。`,
+      });
+      return;
+    }
+
+    let tdxToken: string;
+    try {
+      tdxToken = await getTdxAccessToken();
+    } catch (tokenErr) {
+      const msg = tokenErr instanceof Error ? tokenErr.message : 'TDX 驗證失敗';
+      res.status(503).json({ error: msg });
+      return;
+    }
+
+    const depAirport = String(flightRow.departure_airport || '')
+      .trim()
+      .toUpperCase();
+    const arrAirport = String(flightRow.arrival_airport || '')
+      .trim()
+      .toUpperCase();
+
+    const endpointSpecs: Array<{ direction: 'Departure' | 'Arrival'; airport: string }> = [];
+    if (depAirport && TAIWAN_AIRPORTS.has(depAirport)) {
+      endpointSpecs.push({ direction: 'Departure', airport: depAirport });
+    } else if (arrAirport && TAIWAN_AIRPORTS.has(arrAirport)) {
+      endpointSpecs.push({ direction: 'Arrival', airport: arrAirport });
+    } else {
+      endpointSpecs.push(
+        { direction: 'Departure', airport: 'TPE' },
+        { direction: 'Arrival', airport: 'TPE' }
+      );
+    }
+
+    const targetNum = normalizeFlightNumPart(parts.flightNumber);
+    console.log(
+      `[TDX Refresh] 比對條件: AirlineID="${parts.airlineId}", FlightNumber="${targetNum}", FlightDate="${flightDate}", dep="${depAirport}", arr="${arrAirport}"`
+    );
+
+    const allRows: TdxFidsFlightRow[] = [];
+    for (const spec of endpointSpecs) {
+      try {
+        const rows = await getTdxAirportFids(spec.direction, spec.airport, tdxToken);
+        allRows.push(...rows);
+      } catch (fetchErr) {
+        const msg = fetchErr instanceof Error ? fetchErr.message : '查詢 TDX 航班失敗';
+        res.status(502).json({ error: msg });
+        return;
+      }
+    }
+
+    const flightCodeMatches = allRows.filter((r) => {
+      const rAirline = (r.AirlineID || '').trim().toUpperCase();
+      const rNum = normalizeFlightNumPart(r.FlightNumber || '');
+      const fullCombined = `${rAirline}${rNum}`;
+      return (
+        (rAirline === parts.airlineId && rNum === targetNum) ||
+        fullCombined === `${parts.airlineId}${targetNum}`
+      );
+    });
+
+    const sameDateMatches = flightCodeMatches.filter((r) => {
+      const fidsDate = (
+        r.FlightDate ||
+        r.FIDSDate ||
+        r.ScheduleDepartureTime ||
+        r.ScheduleArrivalTime ||
+        ''
+      ).slice(0, 10);
+      return fidsDate === flightDate;
+    });
+
+    if (sameDateMatches.length === 0) {
+      res.status(404).json({
+        error: 'TDX 尚未提供這天的即時資料',
+      });
+      return;
+    }
+
+    const matched =
+      sameDateMatches.find((r) => {
+        const depOk =
+          !depAirport || (r.DepartureAirportID || '').trim().toUpperCase() === depAirport;
+        const arrOk =
+          !arrAirport || (r.ArrivalAirportID || '').trim().toUpperCase() === arrAirport;
+        return depOk && arrOk;
+      }) ?? sameDateMatches[0];
+
+    console.log(`[TDX Refresh] 找到相符航班:`, JSON.stringify(matched));
+
+    const schedDep = matched.ScheduleDepartureTime || '';
+    const estDep = matched.EstimatedDepartureTime || '';
+    const actDep = matched.ActualDepartureTime || '';
+    const schedArr = matched.ScheduleArrivalTime || '';
+    const estArr = matched.EstimatedArrivalTime || '';
+    const actArr = matched.ActualArrivalTime || '';
+    const depRemark = (matched.DepartureRemark || '').trim();
+    const arrRemark = (matched.ArrivalRemark || '').trim();
+    const combinedRemark = `${depRemark} ${arrRemark}`;
+    const upperRemark = combinedRemark.toUpperCase();
+
+    const matchedDepAirport = (matched.DepartureAirportID || depAirport).trim().toUpperCase();
+    const isOutboundFromTaiwan = Boolean(
+      matchedDepAirport && TAIWAN_AIRPORTS.has(matchedDepAirport)
+    );
+
+    let delayMinutes = 0;
+    let isEstimatedDelay = false;
+    if (isOutboundFromTaiwan) {
+      const effectiveDep = actDep || estDep;
+      isEstimatedDelay = !actDep && Boolean(estDep);
+      if (effectiveDep && schedDep) {
+        const diffMs = new Date(effectiveDep).getTime() - new Date(schedDep).getTime();
+        if (!Number.isNaN(diffMs) && diffMs > 0) {
+          delayMinutes = diffMs / 60000;
+        }
+      }
+    } else {
+      const effectiveArr = actArr || estArr;
+      isEstimatedDelay = !actArr && Boolean(estArr);
+      if (effectiveArr && schedArr) {
+        const diffMs = new Date(effectiveArr).getTime() - new Date(schedArr).getTime();
+        if (!Number.isNaN(diffMs) && diffMs > 0) {
+          delayMinutes = diffMs / 60000;
+        }
+      }
+    }
+
+    const roundedDelayMinutes = delayMinutes > 0 ? Math.round(delayMinutes) : 0;
+    const delayHours =
+      roundedDelayMinutes > 0 ? Math.round((roundedDelayMinutes / 60) * 10) / 10 : 0;
+
+    let nextStatus: '正常' | '延誤' | '取消' | '已落地' = '正常';
+    if (combinedRemark.includes('取消') || upperRemark.includes('CANCEL')) {
+      nextStatus = '取消';
+    } else if (combinedRemark.includes('已到') || upperRemark.includes('ARRIVED')) {
+      nextStatus = '已落地';
+    } else if (
+      delayMinutes > 15 ||
+      combinedRemark.includes('延誤') ||
+      combinedRemark.includes('延遲') ||
+      upperRemark.includes('DELAY')
+    ) {
+      nextStatus = '延誤';
+    }
+
+    const updates: Record<string, unknown> = {
+      status: nextStatus,
+      source: 'TDX',
+      updated_at: new Date().toISOString(),
+    };
+    if (actDep) {
+      updates.actual_departure = ensureTaipeiOffset(actDep);
+    }
+    if (actArr) {
+      updates.landed_at = ensureTaipeiOffset(actArr);
+    }
+
+    const { data: updatedRow, error: updateError } = await userSupabase
+      .from('trip_flights')
+      .update(updates)
+      .eq('id', flightId)
+      .select(
+        'id, trip_id, flight_no, flight_date, leg, departure_airport, arrival_airport, scheduled_departure, actual_departure, scheduled_arrival, landed_at, status, source, updated_at'
+      )
+      .single();
+
+    if (updateError) {
+      res.status(500).json({ error: `更新航班狀態失敗：${updateError.message}` });
+      return;
+    }
+
+    res.json({
+      flight: updatedRow,
+      delayHours,
+      delayMinutes: roundedDelayMinutes,
+      isEstimatedDelay,
+    });
+  } catch (err: unknown) {
+    console.error('TDX /api/flights/:flightId/refresh error:', err);
+    const msg = err instanceof Error ? err.message : '無法查詢航班狀態';
+    res.status(500).json({ error: msg });
+  }
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

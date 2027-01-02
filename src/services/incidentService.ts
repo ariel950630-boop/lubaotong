@@ -17,6 +17,59 @@ const EVIDENCE_COLUMNS =
 
 const EVIDENCE_BUCKET = 'evidence';
 
+export interface NoticeDeadlineInfo {
+  daysLeft: number;
+  expired: boolean;
+  isUrgent: boolean;
+  isWithin7Days: boolean;
+  label: string;
+}
+
+export function getNoticeDeadlineInfo(noticeDeadline: string | null | undefined): NoticeDeadlineInfo | null {
+  if (!noticeDeadline) return null;
+  const parts = noticeDeadline.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
+
+  const now = new Date();
+  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const targetLocal = new Date(parts[0], parts[1] - 1, parts[2]);
+  const daysLeft = Math.round((targetLocal.getTime() - todayLocal.getTime()) / 86400000);
+
+  if (daysLeft < 0) {
+    return {
+      daysLeft,
+      expired: true,
+      isUrgent: true,
+      isWithin7Days: true,
+      label: '已超過通知期限，請盡快聯絡保險公司',
+    };
+  }
+  return {
+    daysLeft,
+    expired: false,
+    isUrgent: daysLeft <= 3,
+    isWithin7Days: daysLeft <= 7,
+    label: `通知期限剩 ${daysLeft} 天`,
+  };
+}
+
+export function getFallbackRequiredDocs(item: string): string[] {
+  const normalized = item.trim();
+  if (normalized.includes('班機延誤')) {
+    return ['理賠申請書', '航空公司出具的延誤證明', '機票或電子機票', '登機證', '護照影本'];
+  }
+  if (normalized.includes('行李延誤')) {
+    return ['理賠申請書', '航空公司出具的行李延誤證明（PIR）', '登機證', '行李託運單', '購買必需品的收據'];
+  }
+  if (normalized.includes('行李損失')) {
+    return ['理賠申請書', '行李事故報告（PIR）或警方報案證明', '登機證', '行李託運單', '損失物品的購買證明或估價單'];
+  }
+  if (normalized.includes('傷害醫療') || normalized.includes('海外突發疾病')) {
+    return ['理賠申請書', '診斷證明書', '醫療費用收據正本', '護照出入境紀錄'];
+  }
+  return ['理賠申請書', '事故證明', '相關收據'];
+}
+
 function formatDateOnly(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -39,8 +92,12 @@ function addYearsToDate(dateStr: string, years: number): string {
 }
 
 function sanitizeFileName(name: string): string {
-  const cleaned = name.replace(/[^\w.\-\u4e00-\u9fa5]/g, '_');
-  return cleaned || `photo_${Date.now()}.jpg`;
+  const dotIdx = name.lastIndexOf('.');
+  const rawExt = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase().replace(/[^a-z0-9.]/g, '') : '';
+  const ext = rawExt.length > 1 ? rawExt : '.jpg';
+  const rawBase = dotIdx >= 0 ? name.slice(0, dotIdx) : name;
+  const asciiBase = rawBase.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+  return `${asciiBase || 'photo'}${ext}`;
 }
 
 export async function fetchIncidents(tripId?: string | null): Promise<DbIncident[]> {
@@ -160,8 +217,11 @@ export async function createIncident(input: CreateIncidentInput): Promise<{
   const incident = incidentData as DbIncident;
   let checklist: DbIncidentChecklistItem[] = [];
 
-  if (requiredDocs.length > 0) {
-    const checklistPayload = requiredDocs.map((docType) => ({
+  const checklistDocs =
+    requiredDocs.length > 0 ? requiredDocs : getFallbackRequiredDocs(input.item);
+
+  if (checklistDocs.length > 0) {
+    const checklistPayload = checklistDocs.map((docType) => ({
       incident_id: incident.id,
       doc_type: docType,
       done: false,
@@ -184,12 +244,28 @@ export async function createIncident(input: CreateIncidentInput): Promise<{
 
 export async function updateIncidentStatus(
   incidentId: string,
-  status: ClaimStatus
+  status: ClaimStatus,
+  extra?: { paidAt?: string | null; paidAmount?: number | null }
 ): Promise<DbIncident> {
-  const updates: { status: ClaimStatus; reported_at?: string; paid_at?: string } = { status };
+  const updates: {
+    status: ClaimStatus;
+    reported_at?: string | null;
+    paid_at?: string | null;
+    paid_amount?: number | null;
+  } = { status };
   const nowIso = new Date().toISOString();
-  if (status === '已送件') updates.reported_at = nowIso;
-  if (status === '已核付') updates.paid_at = nowIso;
+  if (status === '準備中') {
+    updates.reported_at = null;
+    updates.paid_at = null;
+    updates.paid_amount = null;
+  } else if (status === '已送件') {
+    updates.reported_at = nowIso;
+    updates.paid_at = null;
+    updates.paid_amount = null;
+  } else if (status === '已核付') {
+    updates.paid_at = extra?.paidAt !== undefined ? extra.paidAt : nowIso;
+    updates.paid_amount = extra?.paidAmount !== undefined ? extra.paidAmount : null;
+  }
 
   const { data, error } = await supabase
     .from('incidents')
@@ -296,9 +372,9 @@ export async function uploadEvidenceFile(params: {
     throw new Error('請先登入後再上傳照片');
   }
 
-  // Storage RLS requires path strictly inside `${user.id}/${incidentId}/filename`.
+  // Storage RLS requires path strictly `<user_id>/filename`.
   const safeName = `${Date.now()}_${sanitizeFileName(params.file.name)}`;
-  const filePath = `${session.user.id}/${params.incidentId}/${safeName}`;
+  const filePath = `${session.user.id}/${params.incidentId}_${safeName}`;
 
   const { error: uploadError } = await supabase.storage
     .from(EVIDENCE_BUCKET)
@@ -308,11 +384,16 @@ export async function uploadEvidenceFile(params: {
     });
 
   if (uploadError) {
+    console.error('Supabase storage upload error:', uploadError);
     throw new Error(`上傳照片至 Storage 失敗：${uploadError.message}`);
   }
 
-  const kind = params.kind || (params.file.type.startsWith('image/') ? 'photo' : 'file');
-  const takenAt = params.takenAt || new Date().toISOString();
+  const kind = params.kind || '照片';
+  const takenAt =
+    params.takenAt ||
+    (params.file.lastModified
+      ? new Date(params.file.lastModified).toISOString()
+      : new Date().toISOString());
 
   const { data: evData, error: evError } = await supabase
     .from('evidence')
@@ -329,6 +410,7 @@ export async function uploadEvidenceFile(params: {
     .single();
 
   if (evError) {
+    console.error('Supabase evidence insert error:', evError);
     throw new Error(`儲存證據紀錄失敗：${evError.message}`);
   }
 
@@ -375,5 +457,57 @@ export async function uploadEvidenceFile(params: {
       signedUrl: signedData?.signedUrl,
     },
     updatedChecklist,
+  };
+}
+
+export async function deleteEvidenceFile(evidenceId: string): Promise<{
+  deletedEvidenceId: string;
+  updatedChecklists: DbIncidentChecklistItem[];
+}> {
+  const { data: evRow, error: fetchError } = await supabase
+    .from('evidence')
+    .select('id, file_path')
+    .eq('id', evidenceId)
+    .maybeSingle();
+
+  if (fetchError) {
+    throw new Error(`讀取證據資料失敗：${fetchError.message}`);
+  }
+
+  const { data: resetRows, error: resetError } = await supabase
+    .from('incident_checklist')
+    .update({
+      evidence_id: null,
+      done: false,
+    })
+    .eq('evidence_id', evidenceId)
+    .select(CHECKLIST_COLUMNS);
+
+  if (resetError) {
+    throw new Error(`重置文件清單狀態失敗：${resetError.message}`);
+  }
+
+  const filePath = (evRow as { file_path?: string } | null)?.file_path;
+  if (filePath) {
+    const { error: storageError } = await supabase.storage
+      .from(EVIDENCE_BUCKET)
+      .remove([filePath]);
+    if (storageError) {
+      console.warn('刪除 Storage 檔案失敗：', storageError.message);
+    }
+  }
+
+  const { error: deleteError } = await supabase
+    .from('evidence')
+    .delete()
+    .eq('id', evidenceId);
+
+  if (deleteError) {
+    throw new Error(`刪除證據紀錄失敗：${deleteError.message}`);
+  }
+
+  return {
+    deletedEvidenceId: evidenceId,
+    updatedChecklists: (resetRows ?? []) as DbIncidentChecklistItem[],
   };
 }
